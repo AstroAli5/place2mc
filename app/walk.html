@@ -464,7 +464,8 @@ void main() {
   float skyLight = sky * sky;
   vec3 amb = uAmb * (0.25 + 0.75 * skyLight) * (0.78 + 0.22 * n.y) * ao;
   // lamps: indoors they light the room day and night (as the game's light level 15 does); outside they matter after dark
-  vec3 lamp = vec3(1.0, 0.72, 0.45) * pow(vLight.y, 2.4) * 1.5 * mix(1.0, 0.25, uDay * open);
+  // warm white indoors, so a room keeps its colours (white walls look white); lantern orange out in the street
+  vec3 lamp = mix(vec3(1.0, 0.88, 0.74), vec3(1.0, 0.72, 0.45), open) * pow(vLight.y, 2.4) * 1.5 * mix(1.0, 0.25, uDay * open);
   vec3 lit = albedo * (amb + uSunCol * sun + lamp + 0.015);
   if (vKind == 4) lit = albedo * 1.9;           // lanterns glow
   if (vKind == 1 && vFace == 0) {               // water: little waves, the sky mirrored in it, the sun glinting

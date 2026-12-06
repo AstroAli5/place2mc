@@ -463,6 +463,11 @@ def _make_textures(source=None):
     by_name["red_bed/foot"] = speckled((160, 38, 34), 5, "blanket")
     by_name["gray_carpet"] = speckled((62, 68, 72), 4, "gray carpet")
     by_name["red_carpet"] = speckled((150, 46, 40), 5, "red carpet")
+    by_name["light_gray_carpet"] = speckled((142, 142, 134), 4, "light gray carpet")
+    by_name["blue_carpet"] = speckled((53, 57, 157), 5, "blue carpet")
+    by_name["green_carpet"] = speckled((84, 109, 27), 5, "green carpet")
+    by_name["polished_diorite"] = framed((192, 193, 194), 6, "polished diorite", 0.9)
+    by_name["sea_lantern"] = framed((222, 236, 230), 6, "sea lantern", 0.8)
     by_name["polished_deepslate_slab"] = by_name["gray_concrete"]
     masks = {}
     for kind in ("oak", "birch", "spruce", "acacia", "jungle"):
@@ -580,7 +585,7 @@ CROSS = np.array([n in ("grass", "tall_grass", "fern", "dandelion", "poppy", "ox
 SEE_THROUGH = np.array([n.endswith("_leaves") for n in _names])  # full cubes with holes ("fancy" leaves)
 PARTIAL = BOXED | CROSS | SEE_THROUGH
 INVISIBLE = np.array([n in ("barrier", "light") for n in _names])       # blocks the game does not draw
-GLOWING = np.array([name == "minecraft:lantern" for name, _ in p.BLOCKS])
+GLOWING = np.array([name in ("minecraft:lantern", "minecraft:sea_lantern") for name, _ in p.BLOCKS])
 
 
 def hit_shape(origin, direction, cell, block, t_cell):
@@ -1061,6 +1066,10 @@ def shade(vol, tex, mean, solid, light, origin, direction, top, fog, depth=0, lo
     return colour
 
 
+INDOOR_LAMP = np.array([1.0, 0.88, 0.74], dtype=np.float32)       # the same colours as walk.html
+OUTDOOR_LAMP = np.array([1.0, 0.68, 0.38], dtype=np.float32)
+
+
 def _sunlit(vol, solid, top, look, blight, base, blk, normal, point, d, level, front, outside, ao, cube, keep):
     """Sunlight with shadows (a ray from each point towards the sun), shade from the sky, lantern light, water that
     mirrors the sky; then a film-like curve. Returns the colours and how much of water/glass shows."""
@@ -1085,7 +1094,9 @@ def _sunlit(vol, solid, top, look, blight, base, blk, normal, point, d, level, f
         lit_by_sun[need] = hit_block == 0
     sun = sun * lit_by_sun
     shade_sky = look.ambient * ((0.25 + 0.75 * sky ** 2) * (0.78 + 0.22 * normal[:, 1]) * ao)[:, None]
-    lamp = np.array([1.0, 0.68, 0.38], dtype=np.float32) * (lamp_level ** 3 * 1.7 * (1 - 0.75 * look.day))[:, None]
+    # lamp light: warm white indoors (the room keeps its colours: white walls look white), lantern orange outside
+    colour = INDOOR_LAMP + (OUTDOOR_LAMP - INDOOR_LAMP) * open_sky[:, None]
+    lamp = colour * (lamp_level ** 3 * 1.7 * (1 - 0.75 * look.day * open_sky))[:, None]
     lit = base * (shade_sky + look.sun_colour * sun[:, None] + lamp + 0.015)
     glowing = GLOWING[blk]
     lit[glowing] = base[glowing] * 1.9                # lanterns glow

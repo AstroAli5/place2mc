@@ -343,6 +343,11 @@
 "states": {},
 "version": 18168865
 },
+"minecraft:blue_carpet[]": {
+"name": "minecraft:blue_carpet",
+"states": {},
+"version": 18168865
+},
 "minecraft:blue_concrete[]": {
 "name": "minecraft:blue_concrete",
 "states": {},
@@ -1524,6 +1529,11 @@
 "states": {},
 "version": 18168865
 },
+"minecraft:green_carpet[]": {
+"name": "minecraft:green_carpet",
+"states": {},
+"version": 18168865
+},
 "minecraft:green_concrete[]": {
 "name": "minecraft:green_concrete",
 "states": {},
@@ -1600,6 +1610,11 @@
 },
 "minecraft:light_blue_stained_glass[]": {
 "name": "minecraft:light_blue_stained_glass",
+"states": {},
+"version": 18168865
+},
+"minecraft:light_gray_carpet[]": {
+"name": "minecraft:light_gray_carpet",
 "states": {},
 "version": 18168865
 },
@@ -1872,6 +1887,11 @@
 "bottom"
 ]
 },
+"version": 18168865
+},
+"minecraft:polished_diorite[]": {
+"name": "minecraft:polished_diorite",
+"states": {},
 "version": 18168865
 },
 "minecraft:poppy[]": {
@@ -2232,6 +2252,11 @@
 },
 "minecraft:sand[]": {
 "name": "minecraft:sand",
+"states": {},
+"version": 18168865
+},
+"minecraft:sea_lantern[]": {
+"name": "minecraft:sea_lantern",
 "states": {},
 "version": 18168865
 },

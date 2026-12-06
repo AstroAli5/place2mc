@@ -302,6 +302,41 @@ BEDS = {(f, part): block("red_bed", facing=f, occupied="false", part=part) for f
 BED_BLOCKS = np.array(sorted(BEDS.values()), dtype=np.uint8)
 GRAY_CARPET, RED_CARPET = block("gray_carpet"), block("red_carpet")
 YELLOW_CONCRETE = block("yellow_concrete")
+# v2.0: every kind of building has its own inside (Ali: "inside the buildings still the same"): its floors (which are
+# also the ceilings of the floor below), partition walls, room doors, corridor and room carpets, and light panels set
+# into the ceiling (sea lanterns) in offices, classrooms, labs, shops and museums instead of hanging lanterns
+LIGHT_GRAY_CARPET, BLUE_CARPET, GREEN_CARPET = block("light_gray_carpet"), block("blue_carpet"), block("green_carpet")
+POLISHED_DIORITE, CEILING_PANEL = block("polished_diorite"), block("sea_lantern")
+OAK_PLANKS, SMOOTH_SANDSTONE = block("oak_planks"), block("smooth_sandstone")
+WHITE_TERRACOTTA, TERRACOTTA = block("white_terracotta"), block("terracotta")
+RUGS = [BLUE_CARPET, GREEN_CARPET, LIGHT_GRAY_CARPET, RED_CARPET, GRAY_CARPET]     # one per room, varied
+# use: (floor, partition wall, room door (index into DOORS), corridor carpet, room carpet ("rug": a rug of its own
+# colour in each room), light panels in the ceiling). Homes vary their floor and walls by building (HOME_LOOKS).
+INSIDE_LOOKS = {
+    "dorm": (OAK_PLANKS, SMOOTH_SANDSTONE, 0, BLUE_CARPET, "rug", False),
+    "office": (QUARTZ, WHITE_CONCRETE, 2, GRAY_CARPET, LIGHT_GRAY_CARPET, True),
+    "classroom": (POLISHED_DIORITE, WHITE_TERRACOTTA, 1, None, None, True),
+    "lab": (QUARTZ, WHITE_CONCRETE, 2, None, None, True),
+    "shop": (POLISHED_DIORITE, WHITE_CONCRETE, 2, None, None, True),
+    "home": (OAK_PLANKS, WHITE_TERRACOTTA, 1, None, "rug", False),
+    "library": (DARK_OAK_PLANKS_BLOCK, None, 0, GREEN_CARPET, GREEN_CARPET, False),
+    "museum": (POLISHED_DIORITE, None, 2, None, None, True),
+    "dining": (TERRACOTTA, None, 0, None, None, False),
+    "chapel": (STONE_BRICKS, None, 0, RED_CARPET, None, False),
+    "theatre": (DARK_OAK_PLANKS_BLOCK, None, 0, RED_CARPET, None, False),
+    "gym": (BIRCH_PLANKS, None, 2, None, None, False),
+    "pool": (SMOOTH_STONE, None, 2, None, None, False),
+}
+HOME_LOOKS = [(OAK_PLANKS, WHITE_TERRACOTTA), (SPRUCE_PLANKS, SMOOTH_SANDSTONE), (BIRCH_PLANKS, WHITE_TERRACOTTA),
+              (OAK_PLANKS, BIRCH_PLANKS)]
+
+
+def inside_look(use, b):
+    """(floor, wall, door, corridor carpet, room carpet, panels) of building number b, used as `use`."""
+    floor, wall, door, corridor, rooms, panels = INSIDE_LOOKS.get(use, INSIDE_LOOKS["office"])
+    if use == "home":
+        floor, wall = HOME_LOOKS[int(b) % len(HOME_LOOKS)]
+    return floor, wall, door, corridor, rooms, panels
 # what you can walk through (doors open; carpets and signs are thin) for the floor plan's own check (join_pockets)
 WALKABLE = np.array([n in ("minecraft:air", "minecraft:lantern") or n.endswith(("_door", "_carpet", "_sign"))
                      for n, _ in BLOCKS] + [False] * (256 - len(BLOCKS)))
@@ -2453,10 +2488,20 @@ def furnish_by_use(vol, bmap, uses, inside, floor0, height, storey, top, rng):
             vol[ceiling[m], cz[m], cx[m]] = CEILING_LAMP
             placed += int(m.sum())
         else:                                 # libraries, dining halls, museums: lamps on every floor
+            floor_blk, _, _, _, _, panels = inside_look(use, b)
             lamp = (u % 6 == 3) & (v % 6 == 3)
             for j, y in enumerate(storeys):
                 ceil = np.minimum(f0 + (j + 1) * st - 1, ceiling)
-                m = lamp & (ceil > y + 1)
+                if panels:                    # light panels set into the floor above, where there is one
+                    above = np.clip(ceil + 1, 0, layers - 1)
+                    flush = ((u % 4 == 2) & (v % 3 == 2)) & (ceil > y + 1) & (vol[above, cz, cx] == floor_blk)
+                    vol[above[flush], cz[flush], cx[flush]] = CEILING_PANEL
+                    placed += int(flush.sum())
+                    if flush.any():
+                        continue
+                # hang from what is above: the floor above, or (top floor) the roof, laid later at `ceiling` + 1
+                ceil = np.where(vol[np.clip(ceil + 1, 0, layers - 1), cz, cx] == AIR, ceiling, ceil)
+                m = lamp & (ceil > y + 1) & (ceil - y <= 5)
                 m &= vol[np.clip(ceil, 0, layers - 1), cz, cx] == AIR
                 vol[ceil[m], cz[m], cx[m]] = CEILING_LAMP
                 placed += int(m.sum())
@@ -2489,6 +2534,7 @@ def furnish_by_use(vol, bmap, uses, inside, floor0, height, storey, top, rng):
             aisle = np.abs(v - vmax / 2) < 1
             rows = (u >= 2) & (u <= umax - 7) & (u % 2 == 0) & ~aisle & (v >= 1) & (v <= vmax - 1)
             put(rows, f0, (red_seat if use == "theatre" else pew)[to_near])
+            put(aisle & (u <= umax - 4), f0, RED_CARPET)          # a red carpet up the middle to the stage/altar
         elif use == "library":                # shelves in rows across, two high, aisles between; tables by the windows
             rows = (u % 3 == 1) & (u >= 2) & (u <= umax - 2) & (v >= 3) & (v <= vmax - 3)
             tables = (v == 1) & (u % 4 == 2)
@@ -2497,6 +2543,7 @@ def furnish_by_use(vol, bmap, uses, inside, floor0, height, storey, top, rng):
                 put(rows & ok, y, BOOKSHELF)
                 put(rows & ok, y + 1, BOOKSHELF)
                 put(tables & ok, y, DESK)
+                put(ok & np.ones_like(rows), y, GREEN_CARPET)  # carpet between the shelves, as in most libraries
         elif use == "dining":                 # tables in rows with chairs, a serving counter along one end
             table = (u % 3 == 1) & (v % 4 == 2) & (u >= 2) & (u <= umax - 4) & (v >= 2) & (v <= vmax - 2)
             chair_a = (u % 3 == 1) & (v % 4 == 1) & (u >= 2) & (u <= umax - 4) & (v >= 1)
@@ -2625,7 +2672,8 @@ def plan_rooms(vol, bmap, uses, mask, floor0, height, storey, top, entrances, rn
                     if i is not None:
                         lobby[i] = True
         lobby_of[b] = {(int(cz[i]), int(cx[i])) for i in np.flatnonzero(lobby)}
-        wood_door = DOORS[1]
+        floor_blk, wall_blk, door_kind, hall_carpet, room_carpet, panels = inside_look(use, b)
+        wood_door = DOORS[door_kind]
         for j, (lo, hi) in enumerate(storeys):
             free = lambda y: vol[np.clip(y, 0, layers - 1), cz, cx] == AIR
 
@@ -2641,11 +2689,11 @@ def plan_rooms(vol, bmap, uses, mask, floor0, height, storey, top, entrances, rn
                 open_here = np.ones(len(cz), bool)
             wall_cells = (partition | (room_wall & ~door)) & ~open_here
             for y in range(lo, hi):
-                put(wall_cells, y, WHITE_CONCRETE)
+                put(wall_cells, y, wall_blk)
             for y in range(lo + 2, hi):                       # the wall above each door
-                put(door & ~open_here, y, WHITE_CONCRETE)
+                put(door & ~open_here, y, wall_blk)
             for y in range(lo, hi):                           # the inner ring's wall (its doors below)
-                put(inner_wall & ~door & ~open_here, y, WHITE_CONCRETE)
+                put(inner_wall & ~door & ~open_here, y, wall_blk)
             # the doors, facing into the room they open
             for f in range(4):
                 into = np.where(inner_wall, np.array(OPPOSITE)[wall_dir], wall_dir)
@@ -2716,7 +2764,7 @@ def plan_rooms(vol, bmap, uses, mask, floor0, height, storey, top, entrances, rn
                 put(m_o & (d == 2) & (a == 1) & (out == f), lo, seat_wood[OPPOSITE[f]])    # facing the desk
             put(m_o & (d == 1) & (a == n_room - 1), lo, BOOKSHELF)
             put(m_o & (d == 1) & (a == n_room - 1), lo + 1, BOOKSHELF)
-            put(m_o & (a > 0) & (d >= 2), lo, GRAY_CARPET)
+            put(m_o & (a > 0) & (d >= 2), lo, room_carpet if room_carpet not in (None, "rug") else GRAY_CARPET)
             # home bedroom
             m_h = k("home")
             for f in range(4):
@@ -2728,7 +2776,7 @@ def plan_rooms(vol, bmap, uses, mask, floor0, height, storey, top, entrances, rn
             # classroom: a board on the partition wall, rows of desks with chairs facing it, the teacher's desk
             m_c = k("classroom")
             m_board = partition & (d >= 2) & (d < depth) & ~open_here & np.isin(room_id, np.unique(room_id[m_c]))
-            m_board &= vol[min(lo + 1, layers - 1), cz, cx] == WHITE_CONCRETE
+            m_board &= vol[min(lo + 1, layers - 1), cz, cx] == wall_blk
             if lo + 1 < hi:
                 vol[lo + 1, cz[m_board], cx[m_board]] = BLACK_CONCRETE
             put(m_c & (a == 1) & (d == depth // 2 + 1), lo, DESK)                            # the teacher's desk
@@ -2778,14 +2826,62 @@ def plan_rooms(vol, bmap, uses, mask, floor0, height, storey, top, entrances, rn
             m_il = ok_in & (kind == "lab")
             put(m_il & far & (a % 3 == 1), lo, IRON_BLOCK)
             put(m_il & (e == 2) & (a >= 1) & (a <= n_room - 2), lo, POLISHED_ANDESITE)
+            # the open middle of a deep building, past the inner ring and a corridor 2 wide (it was one bare hall):
+            # open-plan desk islands with chairs in offices, shops and classroom buildings, lab benches with stools
+            # in labs, sofas round low tables in residence halls and homes. q: cells into the middle.
+            q = d - (depth + inner_depth + 7)
+            middle = corridor & ~open_here & (inner_depth >= 2) & (q >= 0) & (q < width // 2 - depth - inner_depth - 8)
+            face_in = np.array(seat_wood)[wall_dir]                # a chair facing away from the nearer wall
+            face_out = np.array(seat_wood)[np.array(OPPOSITE)[wall_dir]]           # and one facing towards it
+            if use in ("dorm", "home"):
+                put(middle & (q % 6 == 0) & (along % 6 >= 1) & (along % 6 <= 3), lo, np.array(sofa)[wall_dir])
+                put(middle & (q % 6 == 1) & (along % 6 == 2), lo, DESK)
+                put(middle & (q % 6 == 2) & (along % 6 >= 1) & (along % 6 <= 3), lo,
+                    np.array(sofa)[np.array(OPPOSITE)[wall_dir]])
+                put(middle & (q % 6 == 1) & ((along % 6 == 1) | (along % 6 == 3)), lo, RED_CARPET)
+            else:
+                top_blk = POLISHED_ANDESITE if use == "lab" else DESK
+                island = middle & (along % 6 >= 1) & (along % 6 <= 4)
+                put(island & ((q % 5 == 1) | (q % 5 == 2)), lo, top_blk)
+                seats = middle & ((along % 6 == 1) | (along % 6 == 3))
+                put(seats & (q % 5 == 0), lo, face_in)
+                put(seats & (q % 5 == 3), lo, face_out)
             placed += join_pockets(vol, cz, cx, lo, (corridor & ~inner_room) | open_here, wall_dir)
-            # a lamp in the middle of every room and every 6 cells along the corridors and halls
+            # a rug of its own colour in each bedroom and living room, a carpet down the corridors and the front hall
+            if room_carpet == "rug":
+                rug = room & ~open_here & np.isin(kind, ["dorm", "home", "living"]) & (a > 0) & (d >= 2) & \
+                    (d <= np.maximum(depth - 1, 2))
+                put(rug, lo, np.array(RUGS, dtype=np.uint8)[(room_id * 7 + wall_dir * 3 + j) % len(RUGS)])
+            if hall_carpet is not None:
+                put(corridor | open_here, lo, hall_carpet)
+            # light: a lamp in the middle of every room and every 6 cells along the corridors and halls; where the
+            # building has light panels, a grid of them set into the ceiling (every 4 cells along, 3 across)
             lamp_room = (room & ~open_here & (a == n_room // 2) & (d == np.maximum((depth + 1) // 2, 1))) | \
                 (inner_room & ~open_here & (a == n_room // 2) & (e == np.maximum((inner_depth + 1) // 2, 1)))
             lamp_hall = (corridor | open_here) & (along % 6 == 3) & \
                 np.where(has_rooms & ~open_here, (d == depth + 2) | ((d > depth + 4) & (d % 6 == 3)), d % 6 == 3)
-            m = (lamp_room | lamp_hall) & (hi - 1 > lo + 1)
-            put(m, hi - 1, CEILING_LAMP)
+            m = lamp_room | lamp_hall
+            low = hi - lo <= 2                      # two blocks of head room: no space for a hanging lantern
+            if (panels or low) and hi < layers:     # panels in the floor above, where there is one (not the roof)
+                grid = m
+                if panels:
+                    grid = ((room & ~open_here & (d >= 1) & (d <= depth)) | (inner_room & ~open_here)) & \
+                        (a % 4 == 2) & (np.where(inner_room, e, d) % 3 == 2)
+                    grid |= (corridor | open_here) & (along % 4 == 2) & \
+                        np.where(has_rooms & ~open_here, (d == depth + 2) | ((d > depth + 4) & (d % 4 == 2)),
+                                 d % 4 == 2)
+                ceiling_ok = (hi < under_roof) & (vol[hi, cz, cx] == floor_blk)
+                flush = grid & ceiling_ok
+                vol[hi, cz[flush], cx[flush]] = CEILING_PANEL
+                placed += int(flush.sum())
+                m &= ~ceiling_ok                    # hanging lanterns only under the roof
+            # hang each lantern from what is really above it: the floor above, or on the top floor the roof (laid
+            # later, at under_roof; the top floor's last layer can be air, and a lantern with air above is removed)
+            ceiling = np.where(vol[min(hi, layers - 1), cz, cx] != AIR, hi, np.minimum(under_roof, layers - 1))
+            y = ceiling - 1
+            m &= (y > lo + 1) & (y - lo <= 5) & (vol[y, cz, cx] == AIR)
+            vol[y[m], cz[m], cx[m]] = CEILING_LAMP
+            placed += int(m.sum())
     return placed, lobby_of
 
 
@@ -2964,7 +3060,7 @@ def add_stairs(vol, bmap, uses, mask, floor0, height, storey, top, entrances, ke
         rise_dir = {(0, 1): EAST, (1, 0): SOUTH}[run]
         down_dir = OPPOSITE[rise_dir]
         steps = ROOF_STAIRS[block("stone_bricks")] if uses[b] not in ("home", "dorm") else ROOF_STAIRS[block("spruce_planks")]
-        floor_blk = int(vol[storeys[1][0] - 1, cz[cells[0][0]], cx[cells[0][0]]])
+        floor_blk = inside_look(uses[b], b)[0]          # not read from the floor: a light panel may sit there
         zs = np.array([[cz[k] for k in lane] for lane in cells])      # [position, lane]
         xs = np.array([[cx[k] for k in lane] for lane in cells])
         # in front of the stairs, up to the corridor: a clear stair hall on every floor (no partitions, furniture or
@@ -3304,10 +3400,15 @@ def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None,
     along = np.where(faces_north_south, xx, zz)        # count along the wall, whichever way it runs
     window_cols = walls & windows & (along % spacing < 2)
     shop_front = walls & shop & near_street & ~corner & (along % 4 != 0)
-    floor_block = np.where(pitched, HOUSE_FLOOR, SMOOTH_STONE).astype(np.uint8)
     pillar = corner | (along % 4 == 0)
     uses = list(getattr(build_map, "building_uses", []) or [])
     uses += ["office"] * (len(specs) - len(uses))
+    # floors in the material of the building's use: wood in homes and residence halls, white in offices and labs,
+    # terrazzo-like diorite in classroom buildings and shops... the ground floor too (it was smooth stone everywhere)
+    floor_of = np.array([inside_look(u, b)[0] for b, u in enumerate(uses)], dtype=np.uint8)
+    floor_block = floor_of[bmap]
+    in_use = inner & ~is_open
+    vol[base[in_use], zz[in_use], xx[in_use]] = floor_block[in_use]
     hall_px = np.isin(bmap, [i for i, u in enumerate(uses) if u in HALL_USES]) & has_building
     special_px = np.isin(bmap, [i for i, u in enumerate(uses) if u not in ("office", "home", "shop")]) & has_building
     for k in range(int(height.max())):

@@ -124,6 +124,9 @@ def main():
         reached = [y for y in storey_floors if seen[y, cz, cx].any()]
         check(len(storey_floors) >= 2 and reached == storey_floors,
               f"{name}: walking in reaches floors {reached} of {storey_floors}")
+        lights = [i for i, n in enumerate(NAMES) if n in ("lantern", "sea_lantern")]
+        dark = [y for y in storey_floors if not np.isin(vol[y:y + 5, cz, cx], lights).any()]
+        check(not dark, f"{name}: a lamp or light panel on every floor (dark floors: {dark})")
         part = seen[storey_floors][:, cz, cx].sum() / max(stand[storey_floors][:, cz, cx].sum(), 1)
         check(part > 0.9, f"{name}: you can walk to {part:.0%} of the floor inside")
     beds = np.isin(vol, p.BED_BLOCKS)
