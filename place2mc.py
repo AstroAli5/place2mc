@@ -4468,6 +4468,9 @@ def main():
     ap.add_argument("--plain-pictures", action="store_true",
                     help="draw the --screenshots pictures in the game's plain noon light, without sun and shadows (faster)")
     ap.add_argument("--no-walk", action="store_true", help="do not make the walk-through page")
+    ap.add_argument("--walk-only", metavar="FOLDER",
+                    help="only make the walk-through page (and the preview picture) in FOLDER: no Minecraft world. "
+                         "Quicker; the place2mc app uses it for /go to anywhere")
     ap.add_argument("--no-overture", action="store_true",
                     help="do not add buildings and land cover from Overture Maps where OpenStreetMap has none")
     ap.add_argument("--overture-file", help="use Overture data saved earlier with --save-overture (works offline)")
@@ -4497,7 +4500,7 @@ def main():
         args.place = input("Which place? (for example: Needham, Massachusetts) ").strip()
     file_label = (Path(args.osm_file).name.split(".")[0].replace("_", " ").replace("-", " ").title()
                   if args.osm_file else None)                    # monaco.osm -> "Monaco"
-    if not args.world and not args.preview_only:
+    if not args.world and not args.preview_only and not args.walk_only:
         saves = Path(args.saves) if args.saves else saves_folder()
         if args.edition == "bedrock" or (saves is None and args.edition == "both"):
             saves = Path(args.saves) if args.saves else Path.home() / "place2mc worlds"   # the .mcworld goes here
@@ -4584,7 +4587,7 @@ def main():
     print("Added " + ", ".join(f"{v} {k}" for k, v in build_volume.stats.items()) + ".")
     print(f"Tallest point: y={Y_MIN + int(np.flatnonzero(vol.reshape(vol.shape[0], -1).any(axis=1))[-1])}")
 
-    out_dir = Path(args.world) if args.world else Path(".")
+    out_dir = Path(args.walk_only or args.world or ".")
     if args.world and not args.creating and not (out_dir / "level.dat").exists() and not args.force:
         sys.exit(f"{out_dir} does not look like a Minecraft world (no level.dat). Create the world in Minecraft first, "
                  "or leave out --world to get a new ready-to-play world.")
@@ -4616,10 +4619,10 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parent))          # autumn.py sits next to this file
     import autumn
     autumn_now = {"autumn": True, "summer": False}.get(args.season, autumn.autumn_amount(lat) >= 0.5)
-    if autumn_now and args.edition in ("java", "both"):
+    if autumn_now and args.edition in ("java", "both") and not args.walk_only:
         pack = autumn.java_pack(out_dir / f"Autumn leaves for {world_name} (Java resource pack).zip", world_name)
         print(f"Autumn leaves: {pack} (Java: Options > Resource Packs > Open Pack Folder, put it there, turn it on)")
-    if not args.no_walk:
+    if not args.no_walk or args.walk_only:
         sys.path.insert(0, str(Path(__file__).resolve().parent))      # walkdata.py and mcrender.py sit next to this file
         import walkdata
         credit = "Map data © OpenStreetMap contributors" + (
@@ -4632,6 +4635,8 @@ def main():
                                labels=labels, go=go)
         print(f"Walk-through: {walk} (open it in a browser to walk around, no Minecraft needed)")
         print(f"WALK: {walk.resolve()}")
+    if args.walk_only:
+        return
     if args.edition in ("bedrock", "both"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))      # bedrock.py sits next to this file
         import bedrock

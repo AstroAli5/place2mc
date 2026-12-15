@@ -1437,6 +1437,65 @@ async function main() {
     say(`Teleported to ${label}`);
     return true;
   }
+  // /go anywhere on Earth, like WorldCraft: the place2mc app (which served this page) finds the place, makes it if it is
+  // not in your places yet (about half a minute), and this page opens it. A page opened as a file has no app behind it.
+  const APP = location.protocol.startsWith("http") && (location.pathname.startsWith("/p/") || location.pathname === "/walk");
+  const clearMatch = (p, q) => { const k = nameKey(q); return p.key === k || p.key.startsWith(k) || (" " + p.key).includes(" " + k); };
+  function toBlocks(lat, lon) {                // lat, lon -> block x, z on this map (maybe outside it)
+    if (typeof info.lat !== "number") return null;
+    const [mLat, mLon] = mPerDeg(info.lat);
+    return [(lon - info.lon) * mLon + world.X / 2, (info.lat - lat) * mLat + world.Z / 2];
+  }
+  let making = null;
+  const STAGES = [[/Reading|Downloading map|OpenStreetMap|Overpass/i, "downloading the map"], [/Overture/, "adding buildings from Overture Maps"],
+                  [/^(Centre|Climate|Found)/, "drawing streets and buildings"], [/^Hills|elevation/i, "shaping the ground"],
+                  [/^(Added|Tallest)/, "putting in trees, lamps and rooms"], [/^(Preview|Walk-through|WALK)/, "almost there"]];
+  async function post(path, body) {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return [r.ok, await r.json()];
+  }
+  async function worldGo(q) {
+    if (!APP) { say(`No place called "${q}" here. To /go anywhere on Earth, open your walk-throughs from the place2mc app.`); return; }
+    if (making) { say(`Still making ${making}. Wait a moment, or /go cancel.`); return; }
+    let ok, a;
+    try { [ok, a] = await post("/api/go", { q }); } catch (e) { say("The place2mc app is not answering. Is it still running?"); return; }
+    if (!ok) { say(a.error || "That did not work."); return; }
+    if (!a.making) { say(`Going to ${a.name} …`); location.href = a.url; return; }
+    making = a.making;
+    const line = document.createElement("div"), t0 = performance.now();      // one line that stays until it is ready
+    $("log").appendChild(line);
+    let stage = "starting";
+    const tick = async () => {
+      let st;
+      try { st = await (await fetch("/api/status")).json(); } catch (e) { st = null; }
+      if (st) for (const l of st.log) for (const [re, name] of STAGES) if (re.test(l)) stage = name;
+      line.textContent = `Making ${making}: ${stage} (${Math.round((performance.now() - t0) / 1000)} s)`;
+      if (st && !st.running) {
+        if (st.ok) { line.textContent = `Going to ${making} …`; location.href = a.url; return; }
+        line.textContent = /stopped\)$/.test(st.log[st.log.length - 1] || "") ? `Stopped making ${making}.`
+          : `Could not make ${making}: ${(st.log.filter(l => l.trim()).pop() || "no reason given").slice(0, 160)}`;
+        making = null;
+        setTimeout(() => line.remove(), 12000);
+        return;
+      }
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
+  async function worldCancel() {
+    if (!APP || !making) { say("Nothing to stop."); return; }
+    try { await post("/api/cancel", {}); } catch (e) { say("The place2mc app is not answering."); }
+  }
+  function landAt(lat, lon, q) {               // where /go sent you, once the new place is open
+    const found = q ? findPlaces(q) : [];
+    if (found.length && clearMatch(found[0], q)) return goPlace(found[0]);
+    const b = toBlocks(lat, lon);
+    if (!b || !onMap(Math.floor(b[0]), Math.floor(b[1]))) return;
+    const id = placeLayer(0, b[0], b[1]), name = id && PLACES.names[id];              // in a building: to its door
+    const door = name && GO.find(p => p.kind === "building" && p.name === name);
+    if (door) return goPlace(door);
+    goPoint(b[0], b[1], q || `${lat}, ${lon}`);
+  }
   const mPerDeg = lat => {                     // the same formula as place2mc's metres_per_degree
     const f = lat * Math.PI / 180;
     return [111132.92 - 559.82 * Math.cos(2 * f) + 1.175 * Math.cos(4 * f), 111412.84 * Math.cos(f) - 93.5 * Math.cos(3 * f)];
@@ -1450,18 +1509,20 @@ async function main() {
     const arg = rest.join(" ");
     const c = cmd.toLowerCase();
     if (c === "go") {
-      if (!arg) { say("Usage: /go <a building, street or park> or /go <lat>, <lon>"); return; }
+      if (!arg) { say("Usage: /go <a place here or anywhere on Earth> or /go <lat>, <lon>"); return; }
+      if (/^cancel$/i.test(arg)) { worldCancel(); return; }
       const ll = arg.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
       if (ll) {
-        if (typeof info.lat !== "number") { say("This map has no latitude and longitude."); return; }
-        const [mLat, mLon] = mPerDeg(info.lat), lat = +ll[1], lon = +ll[2];
-        goPoint((lon - info.lon) * mLon + world.X / 2, (info.lat - lat) * mLat + world.Z / 2, `${lat}, ${lon}`);
+        const b = toBlocks(+ll[1], +ll[2]);
+        if (b && onMap(Math.floor(b[0]), Math.floor(b[1]))) goPoint(b[0], b[1], `${+ll[1]}, ${+ll[2]}`);
+        else worldGo(arg);
         return;
       }
       const found = findPlaces(arg);
-      if (!found.length) { say(`No place called "${arg}" here. Try /places or the map (Tab).`); return; }
-      goPlace(found[0]);
-      if (found.length > 1) say("Also: " + found.slice(1, 5).map(p => p.name).join(" · "));
+      if (found.length && (clearMatch(found[0], arg) || !APP)) {
+        goPlace(found[0]);
+        if (found.length > 1) say("Also: " + found.slice(1, 5).map(p => p.name).join(" · "));
+      } else worldGo(arg);
     } else if (c === "tp") {
       const v = rest.map(Number);
       if (v.length !== 3 || v.some(n => !isFinite(n))) { say("Usage: /tp <x> <y> <z> (Minecraft coordinates)"); return; }
@@ -1474,7 +1535,7 @@ async function main() {
       say(list.length ? `${list.length} place${list.length > 1 ? "s" : ""}: ` + list.slice(0, 24).map(p => p.name).join(" · ")
         + (list.length > 24 ? " …" : "") : `No place matches "${arg}".`);
     } else if (c === "help") {
-      say("/go <place>, /go <lat>, <lon>, /tp <x> <y> <z>, /places [words]. Tab: the map.");
+      say("/go <a place here or anywhere on Earth>, /go <lat>, <lon>, /go cancel, /tp <x> <y> <z>, /places [words]. Tab: the map.");
     } else say(`Unknown command: /${cmd}. Try /help.`);
   }
   function openOverlay(kind) {
@@ -1582,7 +1643,9 @@ async function main() {
   });
   $("mapq").addEventListener("keydown", e => {
     e.stopPropagation();
-    if (e.key === "Enter" && matches.length) { const p = matches[0]; closeOverlay(); goPlace(p); }
+    const q = $("mapq").value.trim();
+    if (e.key === "Enter" && matches.length && (clearMatch(matches[0], q) || !APP)) { const p = matches[0]; closeOverlay(); goPlace(p); }
+    else if (e.key === "Enter" && q && APP) { closeOverlay(); worldGo(q); }
     else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeOverlay(); }
   });
   $("mapclose").onclick = closeOverlay;
@@ -1631,6 +1694,12 @@ async function main() {
     g.beginPath(); g.moveTo(0, -8); g.lineTo(5, 6); g.lineTo(0, 3); g.lineTo(-5, 6); g.closePath();
     g.fillStyle = "#ff4d4d"; g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.fill(); g.stroke();
     g.restore();
+  }
+  if (APP) $("mapq").placeholder = "Search here or anywhere on Earth, then Enter";
+  {                                             // opened by /go: stand where you asked to go
+    const at = new URLSearchParams(location.search).get("at"), q = new URLSearchParams(location.search).get("q") || "";
+    const ll = at && at.split(",").map(Number);
+    if (ll && ll.length === 2 && ll.every(isFinite)) landAt(ll[0], ll[1], q);
   }
   // ---------------------------------------------------------------- creative mode: break and place blocks
   // Like the game: the block the crosshair points at within 5 blocks gets a thin outline; left click breaks it,
@@ -2046,7 +2115,8 @@ async function main() {
                     aimed, breakBlock, placeBlock, pickBlock, setBlock, hotbar, myBlocks, stale,      // for tests
                     buildAll: () => { let n = 0; while (buildSome(2000)) n++; return n; },
                     setTime: i => { timeIndex = i; shadowDirty = true; }, setShaders: i => { shaderLevel = i; shadowDirty = true; },
-                    go: { GO, findPlaces, runCommand, openCommand, openMap, closeOverlay, teleport, groundAt, overlay: () => overlay } };
+                    go: { GO, findPlaces, runCommand, openCommand, openMap, closeOverlay, teleport, groundAt, overlay: () => overlay,
+                          toBlocks, landAt, APP, making: () => making } };
 }
 main().catch(e => { $("title").textContent = "Something went wrong"; setStatus(String(e && e.message || e)); console.error(e); });
 </script>

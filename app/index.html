@@ -57,6 +57,9 @@
   @keyframes s { to { transform: rotate(360deg); } }
   #big { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 9999; }
   #big img { max-width: 94vw; max-height: 92vh; }
+  #walkhere { width: 100%; margin-top: 8px; }
+  #places a { display: block; padding: 5px 8px; border-radius: 5px; color: #ffd479; text-decoration: none; font-size: 13.5px; }
+  #places a:hover { background: #33373c; }
 </style>
 </head>
 <body>
@@ -89,6 +92,11 @@
 
   <button id="convert" disabled>Convert</button>
   <div class="hint" id="convertHint">Pick a place first.</div>
+  <button id="walkhere" disabled>Walk around it (quick, no Minecraft needed)</button>
+  <div class="hint">About half a minute. Inside, type <b>/go</b> and any place on Earth to go there.</div>
+
+  <label>Your places</label>
+  <div id="places"><div class="hint">None yet. Places you walk around show here and on the map in gold.</div></div>
 </aside>
 
 <main>
@@ -135,6 +143,7 @@ function setCentre(lat, lon, name) {
   if (name) $("name").value = name.split(",")[0].trim().slice(0, 60);
   $("where").textContent = `Centre: ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
   $("convert").disabled = false;
+  $("walkhere").disabled = false;
   $("convertHint").textContent = "";
   if (map) {
     if (!marker) { marker = L.marker([lat, lon]).addTo(map); square = L.rectangle(bounds(), { color: "#6fa63e", weight: 2, fillOpacity: .12 }).addTo(map); }
@@ -247,6 +256,40 @@ async function addToBedrock() {
 async function openFolder(which) {
   await fetch("/api/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ which }) });
 }
+// your places: every place made with /go or "Walk around it", gold on the map
+const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+async function showPlaces() {
+  let list = [];
+  try { list = await (await fetch("/api/places")).json(); } catch (e) { return; }
+  if (!list.length) return;
+  $("places").innerHTML = list.map(p => `<a href="${esc(p.url)}" target="_blank">${esc(p.name)}</a>`).join("");
+  if (map) for (const p of list)
+    L.circleMarker([p.lat, p.lon], { radius: 7, color: "#ffd479", weight: 2, fillOpacity: .7 }).addTo(map)
+      .bindPopup(`<b>${esc(p.full || p.name)}</b><br><a href="${esc(p.url)}" target="_blank">Walk around</a>`);
+}
+showPlaces();
+$("walkhere").onclick = async () => {
+  if (!centre) return;
+  $("walkhere").disabled = true;
+  $("out").style.display = "block";
+  $("result").innerHTML = ""; $("pics").innerHTML = ""; $("log").textContent = "";
+  $("state").innerHTML = '<span class="spin"></span>Making the walk-through…';
+  const res = await fetch("/api/go", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ q: `${centre.lat.toFixed(6)}, ${centre.lon.toFixed(6)}` }) });
+  const a = await res.json();
+  if (!res.ok) { $("state").textContent = a.error; $("walkhere").disabled = false; return; }
+  const open = () => { $("state").textContent = "Ready."; $("walkhere").disabled = false;
+    $("result").innerHTML = `<div class="done"><a href="${esc(a.url)}" target="_blank" style="color:#fff"><b>Walk around ${esc(a.name || a.making)}</b></a></div>`;
+    window.open(a.url, "_blank"); showPlaces(); };
+  if (!a.making) return open();
+  const t = setInterval(async () => {
+    const s = await (await fetch("/api/status")).json();
+    $("log").textContent = s.log.join("\n"); $("log").scrollTop = $("log").scrollHeight;
+    if (s.running) return;
+    clearInterval(t);
+    if (s.ok) open(); else { $("state").textContent = "Something went wrong."; $("walkhere").disabled = false; }
+  }, 1000);
+};
 $("big").onclick = () => $("big").style.display = "none";
 showSize();
 </script>

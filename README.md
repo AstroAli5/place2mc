@@ -54,7 +54,8 @@ kelp under water.
 
 **The walk-through** (any browser, computer or phone): moves exactly like the game (measured), creative mode to
 break and place blocks, the real sun with shadows, day and night and "now", water with reflections, swimming,
-smooth lighting, readable street signs, touch controls on phones.
+smooth lighting, readable street signs, touch controls on phones. `/go` to any building, street or park, or through
+the app to any place on Earth; a map of the whole place (Tab) and a corner map.
 
 **Sound and music**: footsteps for each kind of ground, birds, crickets, waves, wind, original piano music, your own
 songs from a file or from Spotify.
@@ -86,7 +87,38 @@ Every conversion also makes a page you open in any browser, on a computer or a p
 | M / N | music on / off / play your own music file | | |
 | V / J | view bobbing / auto-jump on or off | | |
 | [ and ] | see less / farther | | |
+| / | command line: `/go`, `/tp`, `/places`, `/help` | 🗺 | the map |
+| Tab | the map: search, drag, zoom, click to go there | | |
 | R / Esc | back to the start / pause | | |
+
+### Go anywhere: /go
+
+Press **/** and type, like the game's chat:
+
+| | |
+|---|---|
+| `/go Old Main` | to a building (a few steps out of its main door, facing it), a street or a park. Tab finishes the name |
+| `/go Tokyo Tower`, `/go Cairo` | anywhere on Earth, when the page was opened from the app (see below) |
+| `/go 40.0497, -76.3171` | to a latitude and longitude |
+| `/go cancel` | stop making a place |
+| `/tp 10 70 -20` | to Minecraft coordinates |
+| `/places`, `/places hall` | the names on this map |
+
+**Tab** opens the map of the whole place from above: search it, drag it, zoom with the wheel, click a name or any
+spot to go there. A corner map shows where you are while you walk.
+
+**Anywhere on Earth.** Walk-throughs opened from the app can leave their map. `/go` with a place that is not on it
+asks the app, which finds the place, makes an 800 by 800 block walk-through of it (about half a minute; the chat says
+how far it has got) and opens it where you asked: at the main door if it is a building. Every place you go to is kept
+in **Your places** (a folder `place2mc places` in your home folder) and shown in gold on the app's map, so going back
+is instant. The same works from the app: pick a spot and press **Walk around it**.
+
+The app looks names up with OpenStreetMap's Nominatim and downloads the map from the Overpass API. Both are free
+services run on donated servers with usage rules: Nominatim allows at most one request a second and no
+search-as-you-type ([policy](https://operations.osmfoundation.org/policies/nominatim/)); Overpass asks for fewer than
+10,000 requests a day ([policy](https://wiki.openstreetmap.org/wiki/Overpass_API)). place2mc looks each name up once,
+only when you press Enter, waits a second between lookups, and keeps every place it makes, so normal use stays well
+inside them.
 
 ### Moves exactly like the game
 
@@ -253,7 +285,9 @@ What gets built, besides streets, buildings and hills:
 1. Install Python 3 from [python.org](https://www.python.org/downloads/) (on Windows, tick "Add python.exe to PATH").
 2. Download this repository (green **Code** button, **Download ZIP**) and unzip it.
 3. Double-click **start-windows.bat** (Windows) or **start-mac.command** (Mac). A page opens in your browser.
-4. Search for a place or click on the map, choose the size and the edition, and press **Convert**.
+4. Search for a place or click on the map, choose the size and the edition, and press **Convert**. Or press
+   **Walk around it** to just walk there in the browser (quicker, no Minecraft files); inside, `/go` takes you
+   anywhere else.
 5. When it says Done:
    - **Walk around**: press **Walk around** to walk, fly and build right in the browser (see [Controls](#controls)).
      The file `Walk around <name>.html` in the world folder does the same on any computer or phone: just open it.
@@ -301,6 +335,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.1** | Go anywhere, like WorldCraft: `/go` to any building, street or park (out of its main door, facing it), or through the app to any place on Earth, made in about half a minute and kept in **Your places** (gold on the app's map); `/tp`, `/places`; a map of the whole place (Tab) to search and click, and a corner map; **Walk around it** in the app; fixes: you could not step from a doorway onto a carpet, and Esc on the map paused the game |
 | **2.0** | Every kind of building has its own inside: wooden floors, cream walls, blue corridor carpet and a rug in every room in residence halls; white ceilings with light panels and carpet in offices; tiled floors in classroom buildings; green carpet in libraries; a red carpet up the aisle of chapels and theatres; open-plan desks, lab benches or lounges in the middle of big buildings; a light on every floor (top floors were dark); rooms lit in warm white, so they keep their colours (before and after: [F&M](docs/fandm-insides-before-after.jpg), [more](docs/insides-before-after.jpg)); the F&M example rebuilt |
 | **1.9** | Real floor plans for every building: rooms with doors off corridors, staircases to every floor (also inside steep roofs), lamps, real beds; doors open in the walk-through (right-click); pitch lines, goals, nets, hoops, stands, statues, bike racks and more from the map; autumn leaves for the game worlds (a Java resource pack, a Bedrock world pack) |
 | **1.8** | Real heights from laser scans in the US: every roof, tower and tree as measured; insides built for what each building is (library, chapel, pool, gym, dorm, theatre, dining hall, museum, lab, classroom); name signs at every named building and "where am I" in the walk-through; autumn leaves by date; Franklin & Marshall College as the example |
@@ -340,9 +375,12 @@ name and state was checked against the game's own block lists from PrismarineJS/
 town checks the details one by one (crossings, walls, rails, bridges, the tunnel, the lake, street names, road signs,
 the bus shelter, hydrants, bins, lamps). In a browser, tests measure the movement against the game, count the
 footsteps, notes and bird calls, try the building and the Spotify box, and run the whole app from map to world.
+`tests/walk_go.py` checks that every `/go` spot has room to stand and ground underfoot, and tries the command line,
+the map and the corner map; `tests/app_go.py` runs the app and goes to a new place, a name, a place already made,
+and cancels one, all in a browser; `tests/walk_doors.py` really walks through a door.
 
 Not checked yet: opening the worlds in the real game (the computer this was built on has no Minecraft),
-live map and elevation downloads (it had no access to those servers; tests used saved map files and test
+live map, place-name and elevation downloads (it had no access to those servers; tests used saved map files and test
 elevation tiles), the game's own textures for the pictures, Spotify actually playing, and how the walk-through
 feels on a real phone or with a real mouse.
 

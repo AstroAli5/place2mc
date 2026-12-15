@@ -9,6 +9,7 @@ It opens a page in your web browser. Everything runs on your own computer: the p
 program (at 127.0.0.1), and this program runs place2mc.py to do the converting.
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -46,13 +47,15 @@ class Job:
         self.mcworld = None
         self.walk = None
         self.pictures = []
+        self.on_ok = None
+        self.cancelled = False
 
-    def start(self, args):
+    def start(self, args, on_ok=None):
         with self.lock:
             if not self.done:
                 return False
             self.log, self.done, self.ok, self.world, self.mcworld, self.pictures = [], False, False, None, None, []
-            self.walk = None
+            self.walk, self.on_ok, self.cancelled = None, on_ok, False
         cmd = [sys.executable, "-u", str(HERE / "place2mc.py")] + args
         self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                         encoding="utf-8", errors="replace", cwd=str(HERE))
@@ -70,10 +73,23 @@ class Job:
                 if line.startswith("Picture: ") or line.startswith("Preview picture: "):
                     self.pictures.append(line.split(": ", 1)[1])
         code = self.process.wait()
+        if code == 0 and self.on_ok:
+            try:
+                self.on_ok()
+            except Exception as exc:          # the world is made; only the library entry failed
+                self.log.append(f"(could not add it to your places: {exc})")
         with self.lock:
             self.done, self.ok = True, code == 0
             if code:
-                self.log.append(f"(stopped with an error, code {code})")
+                self.log.append("(stopped)" if self.cancelled else f"(stopped with an error, code {code})")
+
+    def cancel(self):
+        with self.lock:
+            if self.done or not self.process:
+                return False
+            self.cancelled = True
+            self.process.terminate()
+            return True
 
     def status(self):
         with self.lock:
@@ -84,6 +100,125 @@ class Job:
 
 JOB = Job()
 EXTRA_ARGS = []          # for testing without internet, e.g. --osm-file and --tile-cache
+LIBRARY = Path.home() / "place2mc places"     # every place you have gone to with /go: going back is instant
+GO_RADIUS = 400          # metres around the place: 800 x 800 blocks, about half a minute to make
+
+
+def places():
+    """The places in the library, newest first."""
+    out = []
+    for meta in LIBRARY.glob("*/place.json"):
+        try:
+            p = json.loads(meta.read_text(encoding="utf-8"))
+            p["id"] = meta.parent.name
+            out.append(p)
+        except (OSError, ValueError):
+            continue
+    return sorted(out, key=lambda p: -p.get("made", 0))
+
+
+def place_at(lat, lon):
+    """A place in the library that has this point well inside it, the nearest middle first."""
+    best = None
+    for p in places():
+        m_lat, m_lon = place2mc.metres_per_degree(p["lat"])
+        dx, dz = (lon - p["lon"]) * m_lon, (p["lat"] - lat) * m_lat
+        if max(abs(dx), abs(dz)) < p["radius"] - 60 and (best is None or math.hypot(dx, dz) < best[0]):
+            best = (math.hypot(dx, dz), p)
+    return best and best[1]
+
+
+GEOCODE_LOCK = threading.Lock()
+_last_lookup = [0.0]
+
+
+def looked_up(key, ask):
+    """Nominatim's rules: at most one request a second, results kept and reused
+    (https://operations.osmfoundation.org/policies/nominatim/), so each name or point is only ever looked up once."""
+    cache_file = LIBRARY / "names.json"
+    with GEOCODE_LOCK:
+        try:
+            cache = json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cache = {}
+        if key in cache:
+            return tuple(cache[key]) if cache[key] else None
+        time.sleep(max(0.0, 1.1 - (time.time() - _last_lookup[0])))
+        try:
+            hit = ask()
+        finally:
+            _last_lookup[0] = time.time()
+        cache[key] = hit
+        LIBRARY.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(cache, ensure_ascii=False, indent=0), encoding="utf-8")
+        return tuple(hit) if hit else None
+
+
+def geocode(query):
+    """Place name -> (lat, lon, name), or None."""
+    def ask():
+        found = search(query)[:1]
+        return [found[0]["lat"], found[0]["lon"], found[0]["name"]] if found else None
+    return looked_up(" ".join(query.lower().split()), ask)
+
+
+def name_of(lat, lon):
+    """What a point is called (the neighbourhood, town or city), for /go <lat>, <lon>; the numbers if that fails."""
+    def ask():
+        url = place2mc.NOMINATIM_URL.replace("/search", "/reverse") + "?" + urllib.parse.urlencode(
+            {"lat": f"{lat:.5f}", "lon": f"{lon:.5f}", "format": "jsonv2", "zoom": 14})
+        req = urllib.request.Request(url, headers={"User-Agent": place2mc.USER_AGENT, "Accept-Language": "en"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            a = json.loads(resp.read().decode("utf-8")).get("address", {})
+        name = next((a[k] for k in ("suburb", "neighbourhood", "quarter", "village", "town", "city", "county", "state")
+                     if a.get(k)), None)
+        return [lat, lon, ", ".join(dict.fromkeys(v for v in (name, a.get("country")) if v))] if name else None
+    try:
+        hit = looked_up(f"@{lat:.4f},{lon:.4f}", ask)
+    except Exception:                                  # no internet: the numbers will do
+        hit = None
+    return hit[2] if hit else f"{lat:.4f}, {lon:.4f}"
+
+
+def place_url(p, lat, lon, q=""):
+    return (f"/p/{urllib.parse.quote(p['id'])}?" + urllib.parse.urlencode({"at": f"{lat:.6f},{lon:.6f}", "q": q}))
+
+
+def go(body):
+    """/go from a walk-through: a place in the library, or make it. Returns the answer for the page."""
+    q = str(body.get("q", "")).strip()[:200]
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)", q)
+    if m:
+        lat, lon, q, name = float(m[1]), float(m[2]), "", None
+    elif q:
+        try:
+            hit = geocode(q)
+        except Exception as exc:
+            reason = str(getattr(exc, "reason", "") or exc) or type(exc).__name__
+            return 502, {"error": f"Could not look up \"{q}\" ({reason})."}
+        if not hit:
+            return 404, {"error": f"No place called \"{q}\" on Earth. Try adding the city or country."}
+        lat, lon, name = hit
+    else:
+        return 400, {"error": "Usage: /go <any place on Earth>"}
+    if not (-85 < lat < 85 and -180 <= lon <= 180):
+        return 400, {"error": "That point is off the map of the world."}
+    have = place_at(lat, lon)
+    if have:
+        return 200, {"url": place_url(have, lat, lon, q), "name": have["name"]}
+    name = name or name_of(lat, lon)                   # a point: what it is called, looked up only to make it
+    short = name if m and re.fullmatch(r"[-\d., ]+", name) else (name.split(",")[0].strip() or name)
+    folder = LIBRARY / place2mc.safe_folder_name(f"{short} {lat:.4f} {lon:.4f}")
+    meta = {"name": short, "full": name, "lat": lat, "lon": lon, "radius": GO_RADIUS}
+
+    def keep():
+        meta["made"] = time.time()
+        (folder / "place.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    args = [f"--center={lat:.6f},{lon:.6f}", "--radius", str(GO_RADIUS), "--new-world", short, "--walk-only", str(folder)]
+    if not JOB.start(args + EXTRA_ARGS, on_ok=keep):
+        return 409, {"error": "Already making a place. Wait for it, or /go cancel."}
+    return 200, {"making": short, "url": place_url({"id": folder.name}, lat, lon, q)}
 
 
 def search(query):
@@ -124,6 +259,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 reason = str(getattr(exc, "reason", "") or exc) or type(exc).__name__
                 return self.send(502, {"error": f"Search failed ({reason})"})
+        if url.path == "/api/places":
+            return self.send(200, [dict(p, url=place_url(p, p["lat"], p["lon"])) for p in places()])
+        if url.path.startswith("/p/"):               # a walk-through from the library
+            folder = (LIBRARY / urllib.parse.unquote(url.path[3:])).resolve()
+            pages = sorted(folder.glob("Walk around *.html")) if folder.parent == LIBRARY.resolve() else []
+            if not pages:
+                return self.send(404, {"error": "No such place. /go there again to make it."})
+            return self.send(200, pages[0].read_bytes(), "text/html; charset=utf-8")
         if url.path == "/walk":                     # the walk-through page of the last world made
             path = Path(JOB.walk) if JOB.walk else None
             if not path or path.suffix != ".html" or not path.is_file():
@@ -141,6 +284,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
+        # only this app's own pages may start work: not another website open in the browser (its Origin differs),
+        # and not a site that points its own name at 127.0.0.1 (its Host differs)
+        here = f"127.0.0.1:{self.server.server_address[1]}", f"localhost:{self.server.server_address[1]}"
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") not in here or (origin and urllib.parse.urlparse(origin).netloc not in here):
+            return self.send(403, {"error": "forbidden"})
         length = min(int(self.headers.get("Content-Length", 0)), 100_000)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -167,6 +316,10 @@ class Handler(BaseHTTPRequestHandler):
             if not JOB.start(args + EXTRA_ARGS):
                 return self.send(409, {"error": "A conversion is already running."})
             return self.send(200, {"started": True})
+        if url.path == "/api/go":
+            return self.send(*go(body))
+        if url.path == "/api/cancel":
+            return self.send(200, {"stopped": JOB.cancel()})
         if url.path == "/api/add-to-bedrock":
             mcworld = JOB.mcworld
             if not mcworld or not Path(mcworld).exists():
@@ -202,15 +355,18 @@ def open_folder(folder):
 
 
 def main():
-    global EXTRA_ARGS
+    global EXTRA_ARGS, LIBRARY
     import argparse
     ap = argparse.ArgumentParser(description="The place2mc app: pick a place on a map and convert it.")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    ap.add_argument("--library", help=f"folder for the places made with /go (default: {LIBRARY})")
     ap.add_argument("--extra", nargs=argparse.REMAINDER, default=[],
                     help="extra arguments passed to place2mc.py (for testing, e.g. --osm-file map.osm)")
     args = ap.parse_args()
     EXTRA_ARGS = args.extra
+    if args.library:
+        LIBRARY = Path(args.library)
     server = None
     for port in range(args.port, args.port + 20):
         try:
