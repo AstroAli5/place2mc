@@ -43,8 +43,17 @@ with sync_playwright() as pw:
         const out = [];
         const look = () => {{ const a = w.aimed(); return a ? [a.x, a.y, a.z] : null; }};
         const halves = () => [B[W.get(d.x, d.y, d.z)].props.open, B[W.get(d.x, d.y + 1, d.z)].props.open];
-        const shut = W.collide[W.get(d.x, d.y, d.z)][0];                         // where the shut panel stands
-        const through = () => !w.collides(d.x + (shut[0] + shut[3]) / 2, d.y, d.z + (shut[2] + shut[5]) / 2);
+        // really walk at the door for 2 seconds (carpets and steps on either side included), then go back
+        const dx = Math.round(Math.sin({yaw})), dz = Math.round(-Math.cos({yaw}));
+        const through = () => {{
+            const keep = {{ x: p.x, y: p.y, z: p.z }};
+            p.vx = p.vy = p.vz = 0; w.keys.add("KeyW");
+            for (let i = 0; i < 40; i++) w.update(0.05);
+            w.keys.delete("KeyW");
+            const passed = (p.x - d.x - 0.5) * dx + (p.z - d.z - 0.5) * dz > 0.6;
+            Object.assign(p, keep, {{ vx: 0, vy: 0, vz: 0 }});
+            return passed;
+        }};
         out.push({{ aim: look(), halves: halves(), through: through() }});
         w.placeBlock();
         out.push({{ aim: look(), halves: halves(), through: through() }});

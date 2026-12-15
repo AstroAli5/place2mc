@@ -54,6 +54,24 @@
   #hotbar canvas.on { border-color: #fff; }
   #buttons div { width: 64px; height: 64px; border-radius: 50%; background: rgba(255,255,255,.22); border: 2px solid rgba(255,255,255,.45);
                  color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; }
+  /* the command line (/go), its messages, the map (Tab) and the corner map, in the game's chat style */
+  #cmd { position: fixed; left: 8px; bottom: 58px; width: min(600px, calc(100vw - 16px)); box-sizing: border-box; display: none;
+         padding: 6px 8px; font: 15px monospace; color: #fff; background: rgba(0, 0, 0, .6); border: 0; outline: none; z-index: 3; }
+  #log { position: fixed; left: 8px; bottom: 96px; width: min(600px, calc(100vw - 16px)); pointer-events: none; z-index: 3;
+         font: 14px/1.45 monospace; color: #fff; text-shadow: 1px 1px 0 #3f3f3f; }
+  #log div { background: rgba(0, 0, 0, .38); padding: 1px 6px; white-space: pre-wrap; }
+  #mapview { position: fixed; inset: 0; display: none; background: #10161b; z-index: 6; }
+  #mapc { width: 100vw; height: 100vh; cursor: crosshair; }
+  #mapq { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); width: min(440px, calc(100vw - 24px));
+          box-sizing: border-box; padding: 8px 10px; font-size: 15px; color: #f0f0f0; background: rgba(20, 24, 28, .92);
+          border: 2px solid #5b5b5b; outline: none; }
+  #mapclose { position: absolute; right: 12px; top: 12px; width: 38px; height: 38px; font-size: 20px; color: #fff; cursor: pointer;
+              background: rgba(20, 24, 28, .92); border: 2px solid #5b5b5b; }
+  #maphint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); color: #dfe4e8; font-size: 13px;
+             background: rgba(20, 24, 28, .8); padding: 4px 10px; white-space: nowrap; max-width: 96vw; overflow: hidden; }
+  #mini { position: fixed; right: 8px; top: 24px; width: 150px; height: 150px; display: none; pointer-events: none;
+          border: 2px solid rgba(0, 0, 0, .6); box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); image-rendering: pixelated; }
+  @media (max-width: 700px) { #mini { width: 96px; height: 96px; } }
 </style>
 </head>
 <body>
@@ -64,7 +82,14 @@
 <div id="credit"></div>
 <div id="stick" class="touch"><div id="knob"></div></div>
 <div id="hotbar"></div>
-<div id="buttons" class="touch"><div id="tBreak">⛏</div><div id="tPlace">▣</div><div id="tMusic">♪</div><div id="tSpeed">×1</div><div id="tFly">fly</div><div id="tDown">▼</div><div id="tJump">▲</div></div>
+<div id="buttons" class="touch"><div id="tMap">🗺</div><div id="tBreak">⛏</div><div id="tPlace">▣</div><div id="tMusic">♪</div><div id="tSpeed">×1</div><div id="tFly">fly</div><div id="tDown">▼</div><div id="tJump">▲</div></div>
+<div id="log"></div>
+<input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command">
+<canvas id="mini" width="150" height="150"></canvas>
+<div id="mapview"><canvas id="mapc"></canvas>
+  <input id="mapq" autocomplete="off" spellcheck="false" placeholder="Search a building, street or park, then Enter">
+  <button id="mapclose" title="Close the map (Tab or Esc)">✕</button>
+  <div id="maphint">Click a name or any spot to go there · drag to move · wheel to zoom · Tab or Esc to close</div></div>
 <div id="start"><div class="box">
   <h1 id="title">Loading…</h1>
   <div class="sub" id="subtitle">A real place, built block by block.</div>
@@ -85,6 +110,8 @@
     <tr><td>G</td><td>shaders: sun and shadows, sun only, plain Minecraft</td></tr>
     <tr><td>M</td><td>music on / off; N: play your own music file (or the green Spotify button)</td></tr>
     <tr><td>J</td><td>auto-jump on / off (on)</td></tr>
+    <tr><td>/</td><td>command: /go &lt;a building, street or park&gt; takes you there (Tab completes), /go &lt;lat&gt;, &lt;lon&gt;, /tp &lt;x y z&gt;, /places</td></tr>
+    <tr><td>Tab</td><td>map: search, then click a name or any spot to go there</td></tr>
     <tr><td>R</td><td>back to the start</td></tr>
     <tr><td>Esc</td><td>pause</td></tr>
   </table>
@@ -1158,11 +1185,13 @@ async function main() {
   }
   let autoJump = true, speedLevel = 0, viewBob = true;
   const SPEEDS = [1, 2, 4, 8];
-  function stepUp(axis, amount) {               // walk up slabs and single steps like the game (0.6 blocks)
+  function stepUp(axis, amount) {               // walk up slabs, carpets and single steps like the game (0.6 blocks)
     const p = player, y = p.y;
-    for (const lift of [0.5, 0.6]) {
+    moveAxis("y", 0.6);                         // rise as far as the ceiling lets you, like the game: in a doorway that
+    const room = p.y - y;                       // is only 0.2, too little for a slab but plenty for a carpet
+    for (const lift of [0.5, 0.6, room]) {
+      if (lift <= 0 || lift > room + 1e-6) continue;
       p.y = y + lift;
-      if (collides(p.x, p.y, p.z)) continue;
       const save = p[axis];
       if (!moveAxis(axis, amount) || Math.abs(p[axis] - save) > 0.05) {
         moveAxis("y", -lift);
@@ -1279,6 +1308,13 @@ async function main() {
   // ---------------------------------------------------------------- input
   const touch = { fwd: 0, side: 0, up: false, down: false };
   addEventListener("keydown", e => {
+    if (overlay) {                              // typing in the command line or on the map: not for walking
+      // Esc or Tab closes the map; stopImmediatePropagation so the same press neither pauses nor opens it again
+      if (overlay === "map" && (e.key === "Escape" || e.key === "Tab")) { e.preventDefault(); e.stopImmediatePropagation(); closeOverlay(); }
+      return;
+    }
+    if (playing && (e.code === "Slash" || e.key === "/")) { e.preventDefault(); openCommand("/"); return; }
+    if (playing && e.code === "Tab") { e.preventDefault(); openMap(); return; }
     if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
     if (e.repeat) { keys.add(e.code); return; }
     const now = performance.now();
@@ -1307,6 +1343,7 @@ async function main() {
   };
   // mouse: locked to the window like the game when the browser allows it, else drag with the mouse to look
   let playing = false, hadLock = false, dragLook = false, dragging = false;
+  let overlay = null;                           // "cmd" or "map" while one is open: the game keeps running, not paused
   document.addEventListener("mousemove", e => {
     if (document.pointerLockElement === canvas || (dragLook && dragging)) look(e.movementX, e.movementY, 0.0025);
   });
@@ -1335,17 +1372,266 @@ async function main() {
   canvas.addEventListener("click", () => { if (playing) lockMouse(); });
   document.addEventListener("pointerlockchange", () => {
     if (document.pointerLockElement === canvas) { hadLock = true; return; }
+    if (overlay) { hadLock = false; return; }   // the mouse was let go for the command line or the map
     if (hadLock && !TOUCH) {                    // Esc: pause, like the game
       hadLock = false; playing = false; keys.clear();
       $("start").style.display = "flex"; $("go").textContent = "Back to walking"; $("cross").style.display = "none";
       $("hotbar").style.display = "none";
     }
   });
-  addEventListener("keydown", e => { if (e.code === "Escape" && playing && !hadLock) {
+  addEventListener("keydown", e => { if (e.code === "Escape" && playing && !hadLock && !overlay) {
     playing = false; keys.clear();
     $("start").style.display = "flex"; $("go").textContent = "Back to walking"; $("cross").style.display = "none";
       $("hotbar").style.display = "none";
   } });
+  // ---------------------------------------------------------------- /go, the map and the corner map
+  // Like WorldCraft's /go: "/" opens a command line. /go <place> takes you to a named building (a few steps out of its
+  // main door, facing it), street or park; /go <lat>, <lon> to a point on the map; /tp <x> <y> <z> to Minecraft
+  // coordinates; /places [words] lists the names. Tab completes a name, Up brings back the last command. Tab outside
+  // the command line opens the map (the world from above): drag, wheel to zoom, click a name or any spot to go there.
+  const nameKey = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const GO = (info.go || []).map(([name, kind, x, y, z, yaw]) => ({ name, kind, x, y, z, yaw, key: nameKey(name) }));
+  const KIND_ORDER = { building: 0, area: 1, street: 2 };
+  function findPlaces(q) {                     // best first: exact, starts with, a word starts with, contains, every word
+    const k = nameKey(q);
+    if (!k) return [];
+    const words = k.split(" ");
+    const score = p => p.key === k ? 0 : p.key.startsWith(k) ? 1 : (" " + p.key).includes(" " + k) ? 2
+      : p.key.includes(k) ? 3 : words.every(w => p.key.includes(w)) ? 4 : 9;
+    return GO.map(p => [score(p), p]).filter(s => s[0] < 9)
+      .sort((a, b) => a[0] - b[0] || KIND_ORDER[a[1].kind] - KIND_ORDER[b[1].kind] || a[1].name.length - b[1].name.length)
+      .map(s => s[1]);
+  }
+  const say = text => {                        // a line in the chat, gone after 10 seconds
+    const d = document.createElement("div");
+    d.textContent = text;
+    $("log").appendChild(d);
+    while ($("log").children.length > 8) $("log").firstChild.remove();
+    setTimeout(() => d.remove(), 10000);
+  };
+  function teleport(x, y, z, yawDeg) {         // block x, feet layer y, block z
+    Object.assign(player, { x: x + 0.5, y, z: z + 0.5, vx: 0, vy: 0, vz: 0 });
+    if (typeof yawDeg === "number") { player.yaw = yawDeg * Math.PI / 180; player.pitch = 0; }
+    while (collides(player.x, player.y, player.z) && player.y < world.H + 2) player.y += 1;
+    Object.assign(before, { x: player.x, y: player.y, z: player.z });           // no slide across the map
+  }
+  const TREE = info.blocks.map(b => /_(leaves|log)$/.test(b.name));
+  function groundAt(x, z) {                    // the feet layer on the highest thing you can stand on here, not a tree top
+    let top = world.H;
+    for (let y = world.H - 2; y > 0; y--)
+      if (!collides(x + 0.5, y, z + 0.5) && collides(x + 0.5, y - 1, z + 0.5)) {
+        if (!TREE[world.get(x, y - 1, z)]) return y;
+        if (top === world.H) top = y;           // only trees all the way down: the top one
+      }
+    return top;
+  }
+  const onMap = (x, z) => x >= 0 && z >= 0 && x < world.X && z < world.Z;
+  function goPlace(p) {
+    teleport(p.x, p.y, p.z, p.yaw);
+    say(`Teleported to ${p.name}` + (p.kind === "building" ? " (main door)" : ""));
+  }
+  function goPoint(x, z, label) {
+    x = Math.floor(x); z = Math.floor(z);
+    if (!onMap(x, z)) { say(`${label} is outside this map.`); return false; }
+    teleport(x, groundAt(x, z), z);
+    say(`Teleported to ${label}`);
+    return true;
+  }
+  const mPerDeg = lat => {                     // the same formula as place2mc's metres_per_degree
+    const f = lat * Math.PI / 180;
+    return [111132.92 - 559.82 * Math.cos(2 * f) + 1.175 * Math.cos(4 * f), 111412.84 * Math.cos(f) - 93.5 * Math.cos(3 * f)];
+  };
+  const history = [];
+  function runCommand(line) {
+    line = line.trim();
+    if (!line) return;
+    history.push(line);
+    const [cmd, ...rest] = line.replace(/^\//, "").split(/\s+/);
+    const arg = rest.join(" ");
+    const c = cmd.toLowerCase();
+    if (c === "go") {
+      if (!arg) { say("Usage: /go <a building, street or park> or /go <lat>, <lon>"); return; }
+      const ll = arg.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+      if (ll) {
+        if (typeof info.lat !== "number") { say("This map has no latitude and longitude."); return; }
+        const [mLat, mLon] = mPerDeg(info.lat), lat = +ll[1], lon = +ll[2];
+        goPoint((lon - info.lon) * mLon + world.X / 2, (info.lat - lat) * mLat + world.Z / 2, `${lat}, ${lon}`);
+        return;
+      }
+      const found = findPlaces(arg);
+      if (!found.length) { say(`No place called "${arg}" here. Try /places or the map (Tab).`); return; }
+      goPlace(found[0]);
+      if (found.length > 1) say("Also: " + found.slice(1, 5).map(p => p.name).join(" · "));
+    } else if (c === "tp") {
+      const v = rest.map(Number);
+      if (v.length !== 3 || v.some(n => !isFinite(n))) { say("Usage: /tp <x> <y> <z> (Minecraft coordinates)"); return; }
+      const x = Math.floor(v[0]) + Math.floor(world.X / 2), z = Math.floor(v[2]) + Math.floor(world.Z / 2);
+      if (!onMap(x, z)) { say("That is outside this map."); return; }
+      teleport(x, v[1] - info.yMin, z);
+      say(`Teleported to ${v.join(" ")}`);
+    } else if (c === "places") {
+      const list = arg ? findPlaces(arg) : GO.slice().sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.name.localeCompare(b.name));
+      say(list.length ? `${list.length} place${list.length > 1 ? "s" : ""}: ` + list.slice(0, 24).map(p => p.name).join(" · ")
+        + (list.length > 24 ? " …" : "") : `No place matches "${arg}".`);
+    } else if (c === "help") {
+      say("/go <place>, /go <lat>, <lon>, /tp <x> <y> <z>, /places [words]. Tab: the map.");
+    } else say(`Unknown command: /${cmd}. Try /help.`);
+  }
+  function openOverlay(kind) {
+    overlay = kind;
+    keys.clear();
+    hadLock = false;                              // now, not in pointerlockchange: that comes later, maybe after the map is shut
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  function closeOverlay() {
+    overlay = null;
+    $("cmd").style.display = "none";
+    $("mapview").style.display = "none";
+    canvas.focus();
+    // the browser locks the mouse again only right after a click or a key other than Esc
+    if (playing && !TOUCH && !dragLook) {
+      if (navigator.userActivation && !navigator.userActivation.isActive) say("Click to look around again.");
+      else lockMouse();
+    }
+  }
+  function openCommand(text) {
+    openOverlay("cmd");
+    const box = $("cmd");
+    box.style.display = "block";
+    box.value = text;
+    box.focus();
+    box.setSelectionRange(text.length, text.length);
+  }
+  let back = 0;
+  $("cmd").addEventListener("keydown", e => {
+    e.stopPropagation();
+    const box = $("cmd");
+    if (e.key === "Enter") { const t = box.value; closeOverlay(); runCommand(t); back = 0; }
+    else if (e.key === "Escape") closeOverlay();
+    else if (e.key === "ArrowUp" && history.length) {
+      e.preventDefault(); back = Math.min(back + 1, history.length); box.value = history[history.length - back];
+    } else if (e.key === "Tab") {                 // complete the place name
+      e.preventDefault();
+      const m = box.value.match(/^\/go\s+(.*)$/i);
+      const found = m ? findPlaces(m[1]) : [];
+      if (found.length) {
+        box.value = "/go " + found[0].name;
+        if (found.length > 1) say(found.slice(0, 6).map(p => p.name).join(" · "));
+      }
+    }
+  });
+  $("cmd").addEventListener("blur", () => { if (overlay === "cmd") closeOverlay(); });
+
+  // the map: the world from above (made by walkdata.top_view), names, you, search
+  const mapImg = new Image();
+  if (info.map) mapImg.src = "data:image/jpeg;base64," + info.map.jpg;
+  const MAP_SCALE = info.map ? info.map.scale : 1;
+  const mapView = { x: 0, z: 0, zoom: 1 };          // the block in the middle of the screen, screen pixels per block
+  let hits = [], matches = [];
+  function drawMap() {
+    const c = $("mapc"), dpr = devicePixelRatio || 1;
+    c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = "#10161b"; g.fillRect(0, 0, innerWidth, innerHeight);
+    const sx = x => (x - mapView.x) * mapView.zoom + innerWidth / 2, sz = z => (z - mapView.z) * mapView.zoom + innerHeight / 2;
+    g.imageSmoothingEnabled = mapView.zoom * MAP_SCALE < 2;
+    if (mapImg.complete) g.drawImage(mapImg, sx(0), sz(0), mapImg.width * MAP_SCALE * mapView.zoom, mapImg.height * MAP_SCALE * mapView.zoom);
+    // names: buildings and parks always, streets when close enough; never on top of each other
+    hits = [];
+    const taken = [], want = new Set(matches);
+    const list = GO.filter(p => want.has(p) || p.kind !== "street" || mapView.zoom > 1.6)
+      .sort((a, b) => (want.has(b) - want.has(a)) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
+    g.textAlign = "center"; g.textBaseline = "middle";
+    for (const p of list) {
+      const x = sx(p.x + 0.5), y = sz(p.z + 0.5);
+      if (x < -100 || y < -20 || x > innerWidth + 100 || y > innerHeight + 20) continue;
+      const hot = want.has(p);
+      g.font = `${hot ? 700 : p.kind === "building" ? 600 : 500} ${p.kind === "street" ? 11 : 13}px system-ui, sans-serif`;
+      const w = g.measureText(p.name).width + 10, r = [x - w / 2, y - 9, w, 18];
+      if (!hot && taken.some(t => r[0] < t[0] + t[2] && t[0] < r[0] + r[2] && r[1] < t[1] + t[3] && t[1] < r[1] + r[3])) continue;
+      taken.push(r); hits.push([r, p]);
+      g.fillStyle = hot ? "rgba(255, 212, 121, .95)" : p.kind === "street" ? "rgba(20, 24, 28, .55)" : "rgba(20, 24, 28, .78)";
+      g.fillRect(...r);
+      g.fillStyle = hot ? "#1b1b1b" : p.kind === "area" ? "#bfe6a0" : "#fff";
+      g.fillText(p.name, x, y + 1);
+    }
+    // you: an arrow pointing the way you look
+    g.save();
+    g.translate(sx(player.x), sz(player.z)); g.rotate(player.yaw);
+    g.beginPath(); g.moveTo(0, -11); g.lineTo(7, 8); g.lineTo(0, 4); g.lineTo(-7, 8); g.closePath();
+    g.fillStyle = "#ff4d4d"; g.strokeStyle = "#fff"; g.lineWidth = 2; g.fill(); g.stroke();
+    g.restore();
+  }
+  function openMap() {
+    if (!info.map) { say("This walk-through has no map: rebuild it with the newest place2mc."); return; }
+    openOverlay("map");
+    $("mapview").style.display = "block";
+    Object.assign(mapView, { x: player.x, z: player.z, zoom: Math.max(0.4, Math.min(3, innerWidth / 420)) });
+    matches = [];
+    $("mapq").value = "";
+    if (!TOUCH) $("mapq").focus();
+    drawMap();
+  }
+  mapImg.onload = () => { if (overlay === "map") drawMap(); };
+  addEventListener("resize", () => { if (overlay === "map") drawMap(); });
+  $("mapq").addEventListener("input", () => {
+    matches = findPlaces($("mapq").value).slice(0, 12);
+    if (matches.length) Object.assign(mapView, { x: matches[0].x, z: matches[0].z });
+    drawMap();
+  });
+  $("mapq").addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Enter" && matches.length) { const p = matches[0]; closeOverlay(); goPlace(p); }
+    else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeOverlay(); }
+  });
+  $("mapclose").onclick = closeOverlay;
+  $("tMap").addEventListener("touchstart", e => { e.preventDefault(); openMap(); });
+  let drag = null;
+  $("mapc").addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, vx: mapView.x, vz: mapView.z, moved: 0 }; });
+  $("mapc").addEventListener("pointermove", e => {
+    if (!drag) return;
+    drag.moved = Math.max(drag.moved, Math.hypot(e.clientX - drag.x, e.clientY - drag.y));
+    mapView.x = drag.vx - (e.clientX - drag.x) / mapView.zoom; mapView.z = drag.vz - (e.clientY - drag.y) / mapView.zoom;
+    drawMap();
+  });
+  $("mapc").addEventListener("pointerup", e => {
+    const d = drag; drag = null;
+    if (!d || d.moved > 5) return;
+    const hit = hits.find(([r]) => e.clientX >= r[0] && e.clientX <= r[0] + r[2] && e.clientY >= r[1] && e.clientY <= r[1] + r[3]);
+    const bx = mapView.x + (e.clientX - innerWidth / 2) / mapView.zoom, bz = mapView.z + (e.clientY - innerHeight / 2) / mapView.zoom;
+    if (hit) { closeOverlay(); goPlace(hit[1]); }
+    else if (onMap(Math.floor(bx), Math.floor(bz))) {
+      closeOverlay();
+      goPoint(bx, bz, `X ${Math.floor(bx) - Math.floor(world.X / 2)}, Z ${Math.floor(bz) - Math.floor(world.Z / 2)}`);
+    }
+  });
+  $("mapc").addEventListener("wheel", e => {
+    e.preventDefault();
+    const k = Math.exp(-e.deltaY * 0.0015), bx = mapView.x + (e.clientX - innerWidth / 2) / mapView.zoom,
+          bz = mapView.z + (e.clientY - innerHeight / 2) / mapView.zoom;
+    mapView.zoom = Math.max(0.15, Math.min(12, mapView.zoom * k));
+    mapView.x = bx - (e.clientX - innerWidth / 2) / mapView.zoom; mapView.z = bz - (e.clientY - innerHeight / 2) / mapView.zoom;
+    drawMap();
+  }, { passive: false });
+  // the corner map: 160 blocks around you, north up
+  let miniTime = 0;
+  function drawMini(now) {
+    const m = $("mini");
+    const show = playing && !overlay && info.map && mapImg.complete;
+    m.style.display = show ? "block" : "none";
+    if (!show || now - miniTime < 120) return;
+    miniTime = now;
+    const g = m.getContext("2d"), span = 160;
+    g.fillStyle = "#10161b"; g.fillRect(0, 0, m.width, m.height);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(mapImg, (player.x - span / 2) / MAP_SCALE, (player.z - span / 2) / MAP_SCALE, span / MAP_SCALE, span / MAP_SCALE,
+                0, 0, m.width, m.height);
+    g.save(); g.translate(m.width / 2, m.height / 2); g.rotate(player.yaw);
+    g.beginPath(); g.moveTo(0, -8); g.lineTo(5, 6); g.lineTo(0, 3); g.lineTo(-5, 6); g.closePath();
+    g.fillStyle = "#ff4d4d"; g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.fill(); g.stroke();
+    g.restore();
+  }
   // ---------------------------------------------------------------- creative mode: break and place blocks
   // Like the game: the block the crosshair points at within 5 blocks gets a thin outline; left click breaks it,
   // right click puts the block in your hand against the face you look at, middle click picks it into your hand.
@@ -1752,13 +2038,15 @@ async function main() {
       `\nTime: ${TIMES[timeIndex][0]} (${clock(L.hour)} sun time, the real sun for this place today)   ` +
       `Shaders: ${["off (plain Minecraft)", "sun", "sun and shadows"][shaderLevel]}` +
       `\nMusic: ${sound.spotify ? "Spotify (Esc to pause or change it)" : !sound.music ? "off (M)" : sound.own ? sound.ownName + " (M)" : "place2mc piano (M)"}`;
+    drawMini(now);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
   window.__walk = { player, world, meshes, keys, play, update, collides, respawn, sunAt, sound, signs: SIGN_TEXT, autumn: AUTUMN,
                     aimed, breakBlock, placeBlock, pickBlock, setBlock, hotbar, myBlocks, stale,      // for tests
                     buildAll: () => { let n = 0; while (buildSome(2000)) n++; return n; },
-                    setTime: i => { timeIndex = i; shadowDirty = true; }, setShaders: i => { shaderLevel = i; shadowDirty = true; } };
+                    setTime: i => { timeIndex = i; shadowDirty = true; }, setShaders: i => { shaderLevel = i; shadowDirty = true; },
+                    go: { GO, findPlaces, runCommand, openCommand, openMap, closeOverlay, teleport, groundAt, overlay: () => overlay } };
 }
 main().catch(e => { $("title").textContent = "Something went wrong"; setStatus(String(e && e.message || e)); console.error(e); });
 </script>

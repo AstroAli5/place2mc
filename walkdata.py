@@ -111,8 +111,32 @@ DOOR_OPEN = {
 VIEWER = Path(__file__).resolve().parent / "app" / "walk.html"
 
 
+def top_view(vol, mean, max_px=1024):
+    """The map seen from straight above: the colour of the top block of every column (glass, barriers and air see
+    through), lit from the north-west by height so hills and buildings stand out. JPEG bytes and blocks per pixel."""
+    layers, size_z, size_x = vol.shape
+    top = np.full((size_z, size_x), -1, dtype=np.int32)
+    blk = np.zeros((size_z, size_x), dtype=vol.dtype)
+    clear = np.zeros(len(mean), dtype=bool)
+    for i, (nm, _) in enumerate(p.BLOCKS):
+        clear[i] = nm in ("minecraft:air", "minecraft:barrier", "minecraft:light") or "glass" in nm
+    for y in range(layers - 1, -1, -1):
+        hit = (top < 0) & ~clear[vol[y]]
+        top[hit], blk[hit] = y, vol[y][hit]
+    rgb = mean[blk, 0] * np.where(top < 0, 0.0, 1.0)[..., None]
+    h = top.astype(np.float32)
+    nw = np.pad(h, ((1, 0), (1, 0)), mode="edge")[:-1, :-1]
+    rgb = rgb * np.clip(1 + 0.05 * np.clip(h - nw, -8, 8), 0.6, 1.4)[..., None]
+    f = max(1, -(-max(size_z, size_x) // max_px))
+    hz, hx = size_z // f * f, size_x // f * f
+    rgb = rgb[:hz, :hx].reshape(hz // f, f, hx // f, f, 3).mean(axis=(1, 3))
+    out = io.BytesIO()
+    Image.fromarray(np.clip(rgb * 255 + 0.5, 0, 255).astype(np.uint8)).save(out, "JPEG", quality=82)
+    return out.getvalue(), f
+
+
 def export(vol, out_path, spawn, name, textures="auto", credit="Map data © OpenStreetMap contributors", latlon=None,
-           signs=(), spawn_yaw=None, labels=None):
+           signs=(), spawn_yaw=None, labels=None, go=()):
     """Write the walk-through HTML file. spawn: where the feet are, in Minecraft coordinates (x, y, z), as
     choose_spawn gives it; the centre of the built square is x=0, z=0."""
     out_path = Path(out_path)
@@ -153,6 +177,11 @@ def export(vol, out_path, spawn, name, textures="auto", credit="Map data © Open
         info["places"] = {"names": list(names), "step": int(-(-vol.shape[1] // layers.shape[1])) if layers.shape[1] else 2,
                           "n": int(layers.shape[1]),
                           "bin": base64.b64encode(gzip.compress(np.ascontiguousarray(layers, dtype="<u2").tobytes(), 6)).decode("ascii")}
+    # /go and the map: where each named place takes you (name, kind, x, feet layer, z, yaw from north in degrees),
+    # and the world from above (the map you open with Tab, and the corner map)
+    info["go"] = [[n, k, int(x), int(y), int(z), int(yaw)] for n, k, x, y, z, yaw in go]
+    jpg, per_px = top_view(vol, mean)
+    info["map"] = {"jpg": base64.b64encode(jpg).decode("ascii"), "scale": per_px}
     data = {"info": info, "bin": base64.b64encode(packed).decode("ascii"),
             "atlas": base64.b64encode(png.getvalue()).decode("ascii")}
     page = VIEWER.read_text(encoding="utf-8")

@@ -3889,6 +3889,7 @@ def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None,
     names = getattr(build_map, "building_names", {}) or {}
     named_signs = 0
     done = set()
+    build_volume.doors = {}                                       # name -> its main door, for /go
     for cell, building in door_list:
         name = names.get(int(building))
         if not name or building in done:
@@ -3896,6 +3897,7 @@ def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None,
         z, x = divmod(int(cell), size)
         f = int(facing[z, x])
         dz, dx = ((1, 0), (-1, 0), (0, 1), (0, -1))[f]            # out of the door
+        build_volume.doors.setdefault(name, (z, x, dz, dx))
         sz, sx = (-dx, dz)                                        # to the side, off the path into the door
         for out_step, side in ((2, 2), (2, -2), (3, 2), (3, -2), (2, 3), (2, -3)):
             tz, tx = z + dz * out_step + sz * side, x + dx * out_step + sx * side
@@ -4268,15 +4270,79 @@ def safe_folder_name(text):
     return " ".join(keep.split())[:60] or "place2mc world"
 
 
+def standable_ground(vol, ground, surface):
+    """Where a player can stand outdoors (streets, paths, grass, parks, lawns with two free blocks above, not water),
+    and the layer the feet are in there."""
+    zz, xx = np.indices(ground.shape)
+    standable = np.isin(ground, STREET_SURFACES) | np.isin(ground, (S_GRASS, S_PARK, S_LAWN))
+    feet = np.minimum(surface + 1, vol.shape[0] - 3)
+    standable &= (vol[feet, zz, xx] == AIR) & (vol[feet + 1, zz, xx] == AIR) & (vol[surface, zz, xx] != WATER)
+    return standable, feet
+
+
+def go_places(vol, ground, surface, labels, doors):
+    """Where /go takes you, for every named building, street and area (WorldCraft's /go, for the places of this map):
+    a list of (name, kind, x, y, z, yaw): blocks from the north-west corner, y the feet layer, yaw in degrees from
+    north (90 = east). A building: four steps out of its main door, facing the door (doors: name -> (z, x, dz, dx),
+    the door cell and the way out); without one, the nearest free ground, facing the building. A street or an area:
+    the free spot of it nearest its middle."""
+    names, layers = labels
+    size = ground.shape[0]
+    step = -(-size // layers.shape[1]) if layers.shape[1] else 2
+    standable, feet = standable_ground(vol, ground, surface)
+
+    def stand_near(cx, cz, reach, inside=None):
+        """The free spot nearest (cx, cz) within `reach` blocks (in `inside`, a label mask, when given)."""
+        z0, z1 = max(0, int(cz) - reach), min(size, int(cz) + reach + 1)
+        x0, x1 = max(0, int(cx) - reach), min(size, int(cx) + reach + 1)
+        ok = standable[z0:z1, x0:x1]
+        if inside is not None:
+            ok = ok & inside[(np.arange(z0, z1) // step)[:, None], (np.arange(x0, x1) // step)[None, :]]
+        zs, xs = np.nonzero(ok)
+        if not len(zs):
+            return None
+        i = int(np.argmin((zs + z0 - cz) ** 2 + (xs + x0 - cx) ** 2))
+        return int(xs[i] + x0), int(zs[i] + z0)
+
+    def yaw_to(dx, dz):
+        return int(round(math.degrees(math.atan2(dx, -dz)))) % 360
+
+    out, seen = [], set()
+    for kind in (0, 2, 1):                                  # buildings, then areas, then streets: one spot a name
+        layer = layers[kind]
+        for i in np.unique(layer):
+            name = names[int(i)] if i else ""
+            if not name or name in seen:
+                continue
+            mine = layer == i
+            gz, gx = np.nonzero(mine)
+            cx, cz = gx.mean() * step + step / 2, gz.mean() * step + step / 2
+            spot, yaw = None, 0
+            if kind == 0 and name in doors:
+                z, x, dz, dx = doors[name]
+                spot = stand_near(x + dx * 4 + 0.5, z + dz * 4 + 0.5, 6)
+                if spot:
+                    yaw = yaw_to(x - spot[0], z - spot[1])
+            if spot is None and kind != 0:
+                spot = stand_near(cx, cz, 96, inside=mine)
+            if spot is None:
+                spot = stand_near(cx, cz, 96)
+                if spot and kind == 0:
+                    yaw = yaw_to(cx - spot[0], cz - spot[1])
+            if spot is None:
+                continue
+            seen.add(name)
+            out.append((name, ("building", "street", "area")[kind], spot[0], int(feet[spot[1], spot[0]]), spot[1], yaw))
+    return out
+
+
 def choose_spawn(vol, ground, surface, near=None):
     """A spot on a street or path near the middle (or near `near`, (x, z) in blocks from the north-west corner) with
     room to stand, in Minecraft coordinates (x, y, z)."""
     size = ground.shape[0]
     zz, xx = np.indices(ground.shape)
     cx, cz = near if near is not None else (size / 2, size / 2)
-    standable = np.isin(ground, STREET_SURFACES) | np.isin(ground, (S_GRASS, S_PARK, S_LAWN))
-    feet = np.minimum(surface + 1, vol.shape[0] - 3)
-    standable &= (vol[feet, zz, xx] == AIR) & (vol[feet + 1, zz, xx] == AIR) & (vol[surface, zz, xx] != WATER)
+    standable, feet = standable_ground(vol, ground, surface)
     order = np.argsort(((zz - cz) ** 2 + (xx - cx) ** 2).ravel(), kind="stable")
     for cell in order:
         z, x = divmod(int(cell), size)
@@ -4560,9 +4626,10 @@ def main():
             ", Overture Maps Foundation, ESA WorldCover" if any(e.get("id", 0) >= 9_000_000_000_000 for e in elements) else "") + (
             " · Heights: USGS 3DEP LiDAR" if lidar is not None else "")
         labels = place_labels(elements, lat, lon, size, bmap, build_map.details)
+        go = go_places(vol, ground, build_volume.surface, labels, getattr(build_volume, "doors", {}))
         walk = walkdata.export(vol, out_dir / f"Walk around {world_name}.html", spawn, world_name, textures=args.textures,
                                credit=credit, latlon=(lat, lon), signs=getattr(build_volume, "signs", ()), spawn_yaw=spawn_yaw,
-                               labels=labels)
+                               labels=labels, go=go)
         print(f"Walk-through: {walk} (open it in a browser to walk around, no Minecraft needed)")
         print(f"WALK: {walk.resolve()}")
     if args.edition in ("bedrock", "both"):
