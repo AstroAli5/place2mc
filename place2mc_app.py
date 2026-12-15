@@ -8,10 +8,14 @@ Start it by double-clicking start-windows.bat (Windows) or start-mac.command (Ma
 It opens a page in your web browser. Everything runs on your own computer: the page talks only to this
 program (at 127.0.0.1), and this program runs place2mc.py to do the converting.
 """
+import base64
+import hashlib
 import json
 import math
 import os
 import re
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -184,8 +188,9 @@ def place_url(p, lat, lon, q=""):
     return (f"/p/{urllib.parse.quote(p['id'])}?" + urllib.parse.urlencode({"at": f"{lat:.6f},{lon:.6f}", "q": q}))
 
 
-def go(body):
-    """/go from a walk-through: a place in the library, or make it. Returns the answer for the page."""
+def go(body, guest=False):
+    """/go from a walk-through: a place in the library, or make it (not for guests on the Wi-Fi). Returns the answer
+    for the page."""
     q = str(body.get("q", "")).strip()[:200]
     m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)", q)
     if m:
@@ -206,6 +211,8 @@ def go(body):
     have = place_at(lat, lon)
     if have:
         return 200, {"url": place_url(have, lat, lon, q), "name": have["name"]}
+    if guest:
+        return 403, {"error": "Only the computer running place2mc can make new places: ask the host to /go there first."}
     name = name or name_of(lat, lon)                   # a point: what it is called, looked up only to make it
     short = name if m and re.fullmatch(r"[-\d., ]+", name) else (name.split(",")[0].strip() or name)
     folder = LIBRARY / place2mc.safe_folder_name(f"{short} {lat:.4f} {lon:.4f}")
@@ -229,6 +236,162 @@ def search(query):
     return [{"name": r.get("display_name", ""), "lat": float(r["lat"]), "lon": float(r["lon"])} for r in results]
 
 
+# ---------------------------------------------------------------- playing together: one room per place
+# The walk-through pages talk to this over a WebSocket (RFC 6455, written here with the standard library): positions
+# go out to everyone in the room 10 times a second, chat and building at once; whoever comes later gets the building
+# done so far. Like the Stanford Simulator's rooms (ideas only), on your own computer and Wi-Fi.
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"       # RFC 6455, 4.2.2
+MAX_IN_ROOM, MAX_MESSAGE, MAX_PER_SECOND, MAX_EDITS = 32, 4096, 40, 50000
+COLOURS = ["#d9483b", "#3a7bd5", "#3fa34d", "#e0a83a", "#8e5bd0", "#2bb3b1", "#e0679f", "#7a7f87"]
+
+
+def ws_frame(op, payload):
+    n = len(payload)
+    head = bytes([0x80 | op, n]) if n < 126 else (bytes([0x80 | op, 126]) + struct.pack(">H", n) if n < 65536
+                                                  else bytes([0x80 | op, 127]) + struct.pack(">Q", n))
+    return head + payload
+
+
+def clean(text, most):
+    """Text from another player: no control characters, trimmed, not too long."""
+    return " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", text).split())[:most] if isinstance(text, str) else ""
+
+
+class Peer:
+    """One walk-through page connected to a room."""
+
+    def __init__(self, handler):
+        self.sock, self.rfile = handler.connection, handler.rfile
+        self.lock = threading.Lock()
+        self.id, self.name, self.colour, self.state = None, "Player", COLOURS[0], None
+        self.second, self.count, self.strikes = 0, 0, 0
+
+    def send_raw(self, data):
+        try:
+            with self.lock:
+                self.sock.sendall(data)
+        except OSError:
+            pass
+
+    def send(self, obj):
+        self.send_raw(ws_frame(1, json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")))
+
+    def receive(self):
+        """The next text message, or None when the page has gone or broken the rules. Answers pings and closes."""
+        parts, kind = b"", None
+        while True:
+            head = self.rfile.read(2)
+            if len(head) < 2 or not head[1] & 0x80:            # gone, or not masked (browsers always mask, 5.3)
+                return None
+            fin, op, n = head[0] & 0x80, head[0] & 0x0F, head[1] & 0x7F
+            if n >= 126:
+                more = self.rfile.read(2 if n == 126 else 8)
+                n = struct.unpack(">H" if n == 126 else ">Q", more)[0] if len(more) in (2, 8) else MAX_MESSAGE + 1
+            if n + len(parts) > MAX_MESSAGE:
+                return None
+            mask, body = self.rfile.read(4), self.rfile.read(n)
+            if len(mask) < 4 or len(body) < n:
+                return None
+            body = bytes(b ^ mask[i & 3] for i, b in enumerate(body))
+            if op == 8:                                        # close: answer it, then end
+                self.send_raw(ws_frame(8, body[:2]))
+                return None
+            if op == 9:                                        # ping: pong
+                self.send_raw(ws_frame(10, body))
+                continue
+            if op == 10:
+                continue
+            if op in (1, 2) and kind is None:
+                kind, parts = op, body
+            elif op == 0 and kind is not None:                 # the next piece of a message in pieces
+                parts += body
+            else:
+                return None
+            if fin:
+                if kind == 1:
+                    return parts.decode("utf-8", "replace")
+                parts, kind = b"", None                        # binary: not used, skip it
+
+    def too_fast(self):
+        now = int(time.time())
+        if now != self.second:
+            self.second, self.count = now, 0
+        self.count += 1
+        if self.count > MAX_PER_SECOND:
+            self.strikes += 1
+            return True
+        return False
+
+
+class Rooms:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rooms, self.edits, self.moved, self.next_id = {}, {}, set(), 1
+        threading.Thread(target=self.tick, daemon=True).start()
+
+    def join(self, key, peer):
+        with self.lock:
+            room = self.rooms.setdefault(key, {})
+            if len(room) >= MAX_IN_ROOM:
+                return False
+            peer.id, self.next_id = self.next_id, self.next_id + 1
+            room[peer.id] = peer
+            others = [[p.id, p.name, p.colour] for p in room.values() if p is not peer]
+            edits = list(self.edits.get(key, ()))
+        peer.send({"t": "welcome", "id": peer.id, "players": others, "edits": edits})
+        self.tell(key, {"t": "join", "id": peer.id, "n": peer.name, "c": peer.colour}, but=peer)
+        return True
+
+    def leave(self, key, peer):
+        with self.lock:
+            room = self.rooms.get(key, {})
+            if room.pop(peer.id, None) is None:
+                return
+            if not room:
+                self.rooms.pop(key, None)                      # the building stays (self.edits) while the app runs
+        self.tell(key, {"t": "bye", "id": peer.id, "n": peer.name})
+
+    def tell(self, key, obj, but=None):
+        data = ws_frame(1, json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        with self.lock:
+            peers = [p for p in self.rooms.get(key, {}).values() if p is not but]
+        for p in peers:
+            p.send_raw(data)
+
+    def edit(self, key, change, peer):
+        with self.lock:
+            edits = self.edits.setdefault(key, [])
+            if len(edits) < MAX_EDITS:
+                edits.append(change)
+        self.tell(key, {"t": "b", "id": peer.id, "e": change}, but=peer)
+
+    def tick(self):                                            # 10 times a second: where everyone is, to everyone
+        while True:
+            time.sleep(0.1)
+            with self.lock:
+                work = [list(self.rooms.get(k, {}).values()) for k in self.moved]
+                self.moved.clear()
+            for peers in work:
+                data = ws_frame(1, json.dumps({"t": "s", "p": [[p.id] + p.state for p in peers if p.state]},
+                                              separators=(",", ":")).encode())
+                for p in peers:
+                    p.send_raw(data)
+
+
+ROOMS = Rooms()
+SHARE = {"on": False, "address": None}           # --share: open to phones and computers on the same Wi-Fi
+
+
+def lan_address():
+    """This computer's address on the Wi-Fi (no packet is sent: a UDP connect only picks the way out)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+        except OSError:
+            return None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):          # keep the console quiet
         pass
@@ -242,9 +405,87 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def hosts(self):
+        port = self.server.server_address[1]
+        names = [f"127.0.0.1:{port}", f"localhost:{port}"]
+        return names + ([f"{SHARE['address']}:{port}"] if SHARE["on"] and SHARE["address"] else [])
+
+    def own_page(self):
+        """The request comes from one of this app's own pages: not from another website open in the browser (its
+        Origin differs), and not from a site that points its own name at this computer (its Host differs)."""
+        origin, here = self.headers.get("Origin"), self.hosts()
+        return self.headers.get("Host") in here and (not origin or urllib.parse.urlparse(origin).netloc in here)
+
+    def guest(self):
+        return self.client_address[0] not in ("127.0.0.1", "::1")
+
+    def room(self, key):
+        """A walk-through page joins the room of its place and stays connected (RFC 6455)."""
+        ws_key = self.headers.get("Sec-WebSocket-Key", "")
+        if (self.headers.get("Upgrade", "").lower() != "websocket" or self.headers.get("Sec-WebSocket-Version") != "13"
+                or len(ws_key) != 24 or not key or len(key) > 300):
+            return self.send(400, {"error": "a WebSocket for a place's room"})
+        if not self.own_page():
+            return self.send(403, {"error": "forbidden"})
+        accept = base64.b64encode(hashlib.sha1((ws_key + WS_GUID).encode()).digest()).decode()
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+        self.wfile.flush()
+        self.close_connection = True
+        peer, joined = Peer(self), False
+        try:
+            while True:
+                text = peer.receive()
+                if text is None or peer.strikes > 200:
+                    break
+                if peer.too_fast():
+                    continue
+                try:
+                    m = json.loads(text)
+                except ValueError:
+                    continue
+                t = m.get("t") if isinstance(m, dict) else None
+                if t == "hi" and not joined:
+                    peer.name = clean(m.get("n"), 24) or "Player"
+                    c = m.get("c")
+                    peer.colour = c if isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) else COLOURS[0]
+                    if not ROOMS.join(key, peer):
+                        peer.send({"t": "full"})
+                        break
+                    joined = True
+                elif not joined:
+                    continue
+                elif t == "p":                                 # x, y, z, yaw, pitch, flags
+                    v = m.get("v")
+                    if (isinstance(v, list) and len(v) == 6 and all(isinstance(a, (int, float)) and not isinstance(a, bool)
+                                                                    and math.isfinite(a) and abs(a) < 1e6 for a in v)):
+                        peer.state = [round(a, 3) for a in v]
+                        with ROOMS.lock:
+                            ROOMS.moved.add(key)
+                elif t == "say":
+                    words = clean(m.get("x"), 200)
+                    if words:
+                        ROOMS.tell(key, {"t": "say", "id": peer.id, "n": peer.name, "x": words}, but=peer)
+                elif t == "b":                                 # x, y, z, block (name and state)
+                    e = m.get("e")
+                    if (isinstance(e, list) and len(e) == 4 and all(isinstance(a, int) and not isinstance(a, bool)
+                                                                    and 0 <= a < 100000 for a in e[:3])
+                            and isinstance(e[3], str) and len(e[3]) <= 300):
+                        ROOMS.edit(key, e, peer)
+                elif t == "name":
+                    name = clean(m.get("n"), 24)
+                    if name:
+                        old, peer.name = peer.name, name
+                        ROOMS.tell(key, {"t": "name", "id": peer.id, "n": name, "was": old})
+        finally:
+            if joined:
+                ROOMS.leave(key, peer)
+
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(url.query)
+        if url.path == "/ws":
+            return self.room(query.get("room", [""])[0])
         if url.path in STATIC:
             name, kind = STATIC[url.path]
             return self.send(200, (APP_DIR / name).read_bytes(), kind)
@@ -252,7 +493,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, JOB.status())
         if url.path == "/api/info":
             saves = place2mc.saves_folder()
-            return self.send(200, {"saves": str(saves) if saves else None, "offline_test": bool(EXTRA_ARGS)})
+            share = SHARE["on"] and SHARE["address"] and f"http://{SHARE['address']}:{self.server.server_address[1]}/"
+            return self.send(200, {"saves": str(saves) if saves else None, "offline_test": bool(EXTRA_ARGS),
+                                   "share": share or None, "guest": self.guest()})
         if url.path == "/api/search":
             try:
                 return self.send(200, search(query.get("q", [""])[0][:200]))
@@ -284,12 +527,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
-        # only this app's own pages may start work: not another website open in the browser (its Origin differs),
-        # and not a site that points its own name at 127.0.0.1 (its Host differs)
-        here = f"127.0.0.1:{self.server.server_address[1]}", f"localhost:{self.server.server_address[1]}"
-        origin = self.headers.get("Origin")
-        if self.headers.get("Host") not in here or (origin and urllib.parse.urlparse(origin).netloc not in here):
+        if not self.own_page():                              # only this app's own pages may start work
             return self.send(403, {"error": "forbidden"})
+        if self.guest() and url.path != "/api/go":           # friends on the Wi-Fi: walk, chat, build, /go to your places
+            return self.send(403, {"error": "Only the computer running place2mc can do that."})
         length = min(int(self.headers.get("Content-Length", 0)), 100_000)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -317,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "A conversion is already running."})
             return self.send(200, {"started": True})
         if url.path == "/api/go":
-            return self.send(*go(body))
+            return self.send(*go(body, guest=self.guest()))
         if url.path == "/api/cancel":
             return self.send(200, {"stopped": JOB.cancel()})
         if url.path == "/api/add-to-bedrock":
@@ -361,6 +602,8 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
     ap.add_argument("--library", help=f"folder for the places made with /go (default: {LIBRARY})")
+    ap.add_argument("--share", action="store_true",
+                    help="play together: open the walk-throughs to phones and computers on the same Wi-Fi")
     ap.add_argument("--extra", nargs=argparse.REMAINDER, default=[],
                     help="extra arguments passed to place2mc.py (for testing, e.g. --osm-file map.osm)")
     args = ap.parse_args()
@@ -368,9 +611,11 @@ def main():
     if args.library:
         LIBRARY = Path(args.library)
     server = None
+    SHARE["on"] = args.share
+    SHARE["address"] = lan_address() if args.share else None
     for port in range(args.port, args.port + 20):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            server = ThreadingHTTPServer(("0.0.0.0" if args.share else "127.0.0.1", port), Handler)
             break
         except OSError:
             continue
@@ -378,6 +623,10 @@ def main():
         sys.exit("Could not start the app: no free port.")
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"place2mc is running at {url}  (close this window to stop it)", flush=True)
+    if args.share:
+        print(f"Play together: on the same Wi-Fi, friends open http://{SHARE['address'] or 'this-computer'}:"
+              f"{server.server_address[1]}/ and walk around your places with you. (If your computer asks whether "
+              "Python may use the network, say yes for private networks.)", flush=True)
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

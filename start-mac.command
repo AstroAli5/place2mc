@@ -9,4 +9,4 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 echo "Checking the two things place2mc needs (numpy and pillow)..."
 python3 -m pip install --user --quiet --disable-pip-version-check numpy pillow
-python3 place2mc_app.py
+python3 place2mc_app.py "$@"

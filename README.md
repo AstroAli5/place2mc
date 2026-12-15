@@ -55,7 +55,8 @@ kelp under water.
 **The walk-through** (any browser, computer or phone): moves exactly like the game (measured), creative mode to
 break and place blocks, the real sun with shadows, day and night and "now", water with reflections, swimming,
 smooth lighting, readable street signs, touch controls on phones. `/go` to any building, street or park, or through
-the app to any place on Earth; a map of the whole place (Tab) and a corner map.
+the app to any place on Earth; a map of the whole place (Tab) and a corner map; play together with friends on
+the same Wi-Fi: see each other, chat, build together.
 
 **Sound and music**: footsteps for each kind of ground, birds, crickets, waves, wind, original piano music, your own
 songs from a file or from Spotify.
@@ -87,7 +88,8 @@ Every conversion also makes a page you open in any browser, on a computer or a p
 | M / N | music on / off / play your own music file | | |
 | V / J | view bobbing / auto-jump on or off | | |
 | [ and ] | see less / farther | | |
-| / | command line: `/go`, `/tp`, `/places`, `/help` | 🗺 | the map |
+| / | command line: `/go`, `/tp`, `/places`, `/name`, `/who`, `/help` | 🗺 | the map |
+| Enter | chat with the others in this place | 💬 | chat |
 | Tab | the map: search, drag, zoom, click to go there | | |
 | R / Esc | back to the start / pause | | |
 
@@ -103,6 +105,8 @@ Press **/** and type, like the game's chat:
 | `/go cancel` | stop making a place |
 | `/tp 10 70 -20` | to Minecraft coordinates |
 | `/places`, `/places hall` | the names on this map |
+| `/name Ali` | your name for the others (kept in this browser) |
+| `/who` | who is here with you |
 
 **Tab** opens the map of the whole place from above: search it, drag it, zoom with the wheel, click a name or any
 spot to go there. A corner map shows where you are while you walk.
@@ -184,6 +188,23 @@ lamps and the rooms behind the windows light up.
 |---|---|
 | ![Sunset over the sea at Monaco](docs/sunset-sea.jpg) | ![Monaco from the sea in the afternoon](docs/monaco-afternoon.jpg) |
 | ![ALA's rooftops at sunset](docs/sunset-rooftops.jpg) | ![A car park with parked cars](docs/car-park.jpg) |
+
+### Play together
+
+Start the app with **play-together-windows.bat** or **play-together-mac.command** (or `python place2mc_app.py
+--share`). The app shows an address like `http://192.168.1.20:8765/`: friends on the same Wi-Fi open it on their
+phone or computer, pick one of your places, and are in it with you.
+
+- Everyone in the same place sees everyone else as a blocky figure in their own colour, with their name over it.
+  Moves glide: each one is shown 150 ms late and blended between the last two updates, the way online games do it.
+- **Enter** (💬 on phones) chats: the line shows in everyone's chat and as a bubble over your head.
+- What anyone builds, breaks, opens or shuts shows for everyone, at once; someone who comes later sees what was
+  built while they were away (as long as the app runs).
+- Friends can walk, chat, build and `/go` to your places; only your computer can make new places or worlds.
+- Up to 32 players in one place. The first time, your computer may ask whether Python can use the network: allow it
+  for private networks.
+
+Without `--share`, two tabs or browsers on the same computer can still meet each other in a place.
 
 ## Real details from the map
 
@@ -287,7 +308,8 @@ What gets built, besides streets, buildings and hills:
 3. Double-click **start-windows.bat** (Windows) or **start-mac.command** (Mac). A page opens in your browser.
 4. Search for a place or click on the map, choose the size and the edition, and press **Convert**. Or press
    **Walk around it** to just walk there in the browser (quicker, no Minecraft files); inside, `/go` takes you
-   anywhere else.
+   anywhere else. To play with friends on the same Wi-Fi, start with **play-together-windows.bat** or
+   **play-together-mac.command** instead (see [Play together](#play-together)).
 5. When it says Done:
    - **Walk around**: press **Walk around** to walk, fly and build right in the browser (see [Controls](#controls)).
      The file `Walk around <name>.html` in the world folder does the same on any computer or phone: just open it.
@@ -335,6 +357,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.2** | Play together: friends on the same Wi-Fi join you in any of your places (`--share`, or the play-together files); everyone sees everyone as a figure with a name, moves glide, Enter chats (bubbles over heads), building and doors are shared and kept for whoever comes later; `/name`, `/who`; friends can walk, chat, build and `/go` to your places, only your computer can make new ones |
 | **2.1** | Go anywhere, like WorldCraft: `/go` to any building, street or park (out of its main door, facing it), or through the app to any place on Earth, made in about half a minute and kept in **Your places** (gold on the app's map); `/tp`, `/places`; a map of the whole place (Tab) to search and click, and a corner map; **Walk around it** in the app; fixes: you could not step from a doorway onto a carpet, and Esc on the map paused the game |
 | **2.0** | Every kind of building has its own inside: wooden floors, cream walls, blue corridor carpet and a rug in every room in residence halls; white ceilings with light panels and carpet in offices; tiled floors in classroom buildings; green carpet in libraries; a red carpet up the aisle of chapels and theatres; open-plan desks, lab benches or lounges in the middle of big buildings; a light on every floor (top floors were dark); rooms lit in warm white, so they keep their colours (before and after: [F&M](docs/fandm-insides-before-after.jpg), [more](docs/insides-before-after.jpg)); the F&M example rebuilt |
 | **1.9** | Real floor plans for every building: rooms with doors off corridors, staircases to every floor (also inside steep roofs), lamps, real beds; doors open in the walk-through (right-click); pitch lines, goals, nets, hoops, stands, statues, bike racks and more from the map; autumn leaves for the game worlds (a Java resource pack, a Bedrock world pack) |
@@ -377,9 +400,14 @@ the bus shelter, hydrants, bins, lamps). In a browser, tests measure the movemen
 footsteps, notes and bird calls, try the building and the Spotify box, and run the whole app from map to world.
 `tests/walk_go.py` checks that every `/go` spot has room to stand and ground underfoot, and tries the command line,
 the map and the corner map; `tests/app_go.py` runs the app and goes to a new place, a name, a place already made,
-and cancels one, all in a browser; `tests/walk_doors.py` really walks through a door.
+and cancels one, all in a browser; `tests/walk_doors.py` really walks through a door. `tests/room_check.py` talks to
+the rooms with a small WebSocket client of its own (handshake, positions, chat, building, late joiners, leaving, and
+the limits); `tests/walk_together.py` puts three players in one place in a browser and checks that they see each
+other, that moves glide, and that chat and building are shared; `tests/share_check.py` checks what a friend on the
+Wi-Fi can and cannot do.
 
 Not checked yet: opening the worlds in the real game (the computer this was built on has no Minecraft),
+two real computers or phones playing together over a real Wi-Fi (the tests ran the players in one computer),
 live map, place-name and elevation downloads (it had no access to those servers; tests used saved map files and test
 elevation tiles), the game's own textures for the pictures, Spotify actually playing, and how the walk-through
 feels on a real phone or with a real mouse.
@@ -404,5 +432,7 @@ feels on a real phone or with a real mouse.
 - Block lists for the tests: [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data).
 - The game's movement numbers: the Minecraft Wiki (Player, Transportation); Bedrock's sign format: PocketMine-MP.
 - Code map: [graphify](https://github.com/Graphify-Labs/graphify) (Apache-2.0).
+- Going anywhere with `/go` and playing together were inspired by [WorldCraft](https://worldcraft.gg) and the
+  [Stanford Simulator](https://stanfordsimulator.com) by Matthew Yu; no code from either is used.
 - No Minecraft files are included or copied. Not an official Minecraft product; not approved by or associated
   with Mojang or Microsoft.

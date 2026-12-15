@@ -58,6 +58,8 @@
   #big { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 9999; }
   #big img { max-width: 94vw; max-height: 92vh; }
   #walkhere { width: 100%; margin-top: 8px; }
+  #together { background: #23361a; border: 1px solid #3d5a26; border-radius: 8px; padding: 9px 11px; margin: 0 0 14px; font-size: 13.5px; }
+  body.guest .host-only { display: none; }
   #places a { display: block; padding: 5px 8px; border-radius: 5px; color: #ffd479; text-decoration: none; font-size: 13.5px; }
   #places a:hover { background: #33373c; }
 </style>
@@ -66,12 +68,14 @@
 <aside>
   <h1>place2mc</h1>
   <p class="sub">Pick any real place, press Convert, and play it in Minecraft.</p>
+  <div id="together" hidden></div>
 
   <label for="q">1. Find a place</label>
   <div class="row"><input id="q" type="text" placeholder="Town, street, landmark, or lat, lon"><button id="go">Search</button></div>
   <div id="results"></div>
   <div id="where">…or click anywhere on the map.</div>
 
+  <div class="host-only">
   <label>2. How big?</label>
   <input id="radius" type="range" min="100" max="1000" step="50" value="300">
   <div class="hint" id="sizeText"></div>
@@ -94,6 +98,7 @@
   <div class="hint" id="convertHint">Pick a place first.</div>
   <button id="walkhere" disabled>Walk around it (quick, no Minecraft needed)</button>
   <div class="hint">About half a minute. Inside, type <b>/go</b> and any place on Earth to go there.</div>
+  </div>
 
   <label>Your places</label>
   <div id="places"><div class="hint">None yet. Places you walk around show here and on the map in gold.</div></div>
@@ -268,6 +273,16 @@ async function showPlaces() {
       .bindPopup(`<b>${esc(p.full || p.name)}</b><br><a href="${esc(p.url)}" target="_blank">Walk around</a>`);
 }
 showPlaces();
+fetch("/api/info").then(r => r.json()).then(i => {         // playing together on the Wi-Fi (the app started with --share)
+  if (i.guest) {
+    document.body.classList.add("guest");
+    $("together").innerHTML = "<b>Playing together.</b> Pick one of the places below to walk around it with the others "
+      + "(Enter to chat). Only the computer running place2mc can make new places.";
+  } else if (i.share)
+    $("together").innerHTML = `<b>Play together:</b> friends on the same Wi-Fi open <b>${esc(i.share)}</b> on their phone or `
+      + "computer, and join you in any of your places.";
+  $("together").hidden = !(i.guest || i.share);
+}).catch(() => {});
 $("walkhere").onclick = async () => {
   if (!centre) return;
   $("walkhere").disabled = true;

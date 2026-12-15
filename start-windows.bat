@@ -12,5 +12,5 @@ if errorlevel 1 (
 )
 echo Checking the two things place2mc needs (numpy and pillow)...
 %PY% -m pip install --user --quiet --disable-pip-version-check numpy pillow
-%PY% place2mc_app.py
+%PY% place2mc_app.py %*
 pause

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Franklin &amp; Marshall College – walk around</title>
+<title>place2mc walk-through</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #c0d8ff; font: 14px/1.4 system-ui, sans-serif; }
   canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
@@ -72,6 +72,14 @@
   #mini { position: fixed; right: 8px; top: 24px; width: 150px; height: 150px; display: none; pointer-events: none;
           border: 2px solid rgba(0, 0, 0, .6); box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); image-rendering: pixelated; }
   @media (max-width: 700px) { #mini { width: 96px; height: 96px; } }
+  #tags { position: fixed; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+  #tags .tag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px;
+               will-change: transform; }
+  #tags .name { background: rgba(0, 0, 0, .42); color: #fff; font: 14px/1.25 system-ui, sans-serif; padding: 0 5px;
+                white-space: nowrap; }
+  #tags .bubble { display: none; max-width: 240px; background: #fff; color: #111; font: 14px/1.3 system-ui, sans-serif;
+                  padding: 4px 9px; border-radius: 12px 12px 12px 3px; box-shadow: 0 1px 4px rgba(0,0,0,.35);
+                  overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -82,7 +90,8 @@
 <div id="credit"></div>
 <div id="stick" class="touch"><div id="knob"></div></div>
 <div id="hotbar"></div>
-<div id="buttons" class="touch"><div id="tMap">🗺</div><div id="tBreak">⛏</div><div id="tPlace">▣</div><div id="tMusic">♪</div><div id="tSpeed">×1</div><div id="tFly">fly</div><div id="tDown">▼</div><div id="tJump">▲</div></div>
+<div id="tags"></div>
+<div id="buttons" class="touch"><div id="tChat">💬</div><div id="tMap">🗺</div><div id="tBreak">⛏</div><div id="tPlace">▣</div><div id="tMusic">♪</div><div id="tSpeed">×1</div><div id="tFly">fly</div><div id="tDown">▼</div><div id="tJump">▲</div></div>
 <div id="log"></div>
 <input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command">
 <canvas id="mini" width="150" height="150"></canvas>
@@ -1315,6 +1324,7 @@ async function main() {
       return;
     }
     if (playing && (e.code === "Slash" || e.key === "/")) { e.preventDefault(); openCommand("/"); return; }
+    if (playing && e.key === "Enter") { e.preventDefault(); openCommand(""); return; }
     if (playing && e.code === "Tab") { e.preventDefault(); openMap(); return; }
     if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
     if (e.repeat) { keys.add(e.code); return; }
@@ -1506,6 +1516,7 @@ async function main() {
     line = line.trim();
     if (!line) return;
     history.push(line);
+    if (!line.startsWith("/")) { chat(line); return; }          // like the game: words without a slash are chat
     const [cmd, ...rest] = line.replace(/^\//, "").split(/\s+/);
     const arg = rest.join(" ");
     const c = cmd.toLowerCase();
@@ -1536,8 +1547,11 @@ async function main() {
       say(list.length ? `${list.length} place${list.length > 1 ? "s" : ""}: ` + list.slice(0, 24).map(p => p.name).join(" · ")
         + (list.length > 24 ? " …" : "") : `No place matches "${arg}".`);
     } else if (c === "help") {
-      say("/go <a place here or anywhere on Earth>, /go <lat>, <lon>, /go cancel, /tp <x> <y> <z>, /places [words]. Tab: the map.");
-    } else say(`Unknown command: /${cmd}. Try /help.`);
+      say("/go <a place here or anywhere on Earth>, /go <lat>, <lon>, /go cancel, /tp <x> <y> <z>, /places [words], " +
+          "/name <your name>, /who. Tab: the map. Enter: chat with the others here.");
+    } else if (c === "name") rename(arg);
+    else if (c === "who") who();
+    else say(`Unknown command: /${cmd}. Try /help.`);
   }
   function openOverlay(kind) {
     overlay = kind;
@@ -1741,7 +1755,7 @@ async function main() {
   }
   function setBlock(x, y, z, b, remember = true) {
     if (!world.set(x, y, z, b)) return false;
-    if (remember) { myBlocks.set(`${x},${y},${z}`, b); saveBuilding(); }
+    if (remember) { myBlocks.set(`${x},${y},${z}`, b); saveBuilding(); shareBlock(x, y, z, b); }
     changed(x, y, z);
     return true;
   }
@@ -1774,9 +1788,9 @@ async function main() {
   function useDoor(t) {
     const twin = world.twin, half = world.info.blocks[t.b].props.half;
     const other = t.y + (half === "upper" ? -1 : 1), ob = world.get(t.x, other, t.z);
-    world.set(t.x, t.y, t.z, twin[t.b]); changed(t.x, t.y, t.z);
+    world.set(t.x, t.y, t.z, twin[t.b]); changed(t.x, t.y, t.z); shareBlock(t.x, t.y, t.z, twin[t.b]);
     if (twin[ob] >= 0 && world.info.blocks[ob].name === world.info.blocks[t.b].name) {
-      world.set(t.x, other, t.z, twin[ob]); changed(t.x, other, t.z);
+      world.set(t.x, other, t.z, twin[ob]); changed(t.x, other, t.z); shareBlock(t.x, other, t.z, twin[ob]);
     }
     doorSound(world.info.blocks[twin[t.b]].props.open === "true");
     sound.doors = (sound.doors || 0) + 1;
@@ -1818,6 +1832,7 @@ async function main() {
     }
     saveBuilding();
     shadowDirty = true;
+    for (const k of keys_) { const [x, y, z] = k.split(",").map(Number); shareBlock(x, y, z, world.get(x, y, z)); }
   };
   try {                                         // what you built here before, kept in this browser
     for (const [k, name] of JSON.parse(localStorage.getItem(SAVE) || "[]")) {
@@ -1885,6 +1900,230 @@ async function main() {
     $("tMusic").addEventListener("touchstart", e => { toggleMusic(); $("tMusic").style.opacity = sound.music ? 1 : 0.4;
                                                        e.preventDefault(); }, { passive: false });
   }
+
+  // ---------------------------------------------------------------- playing together
+  // When the place2mc app served this page, it joins the room of this place (a WebSocket to the app): the others show
+  // as blocky figures with their names, Enter chats (a bubble over your head for them), and what anyone builds or
+  // opens appears for everyone. Their moves are shown 150 ms late, blended between the last two updates, so they glide
+  // instead of jumping ("entity interpolation", as Valve's games and Gambetta's articles describe it).
+  const NET_DELAY = 150;
+  const me = (() => { try { return JSON.parse(localStorage.getItem("place2mc-me")) || {}; } catch (e) { return {}; } })();
+  if (typeof me.n !== "string" || !me.n.trim()) me.n = "Player " + (100 + Math.floor(Math.random() * 900));
+  if (!/^#[0-9a-f]{6}$/i.test(me.c || ""))
+    me.c = ["#d9483b", "#3a7bd5", "#3fa34d", "#e0a83a", "#8e5bd0", "#2bb3b1", "#e0679f"][Math.floor(Math.random() * 7)];
+  const saveMe = () => { try { localStorage.setItem("place2mc-me", JSON.stringify(me)); } catch (e) {} };
+  saveMe();
+  const others = new Map();                     // id -> { name, colour, buf: [{ t, v }], v, phase, el, label, bubble, until }
+  const ROOM = location.pathname + "|" + world.X + "x" + world.Z;
+  let sock = null, myId = null, retry = 1000, full = false, lastSent = null, lastSentAt = 0;
+  function netSend(obj) { if (sock && sock.readyState === 1 && myId !== null) sock.send(JSON.stringify(obj)); }
+  function shareBlock(x, y, z, b) { if (myId !== null) netSend({ t: "b", e: [x, y, z, blockKey(b)] }); }
+  function applyEdit(e) {
+    if (!Array.isArray(e) || e.length !== 4) return;
+    const [x, y, z, key] = e, b = keyToBlock.get(key);
+    if (b !== undefined && world.get(x, y, z) !== b && world.set(x, y, z, b)) changed(x, y, z);
+  }
+  function addOther(id, name, colour) {
+    if (others.has(id)) return;
+    const el = document.createElement("div"), bubble = document.createElement("div"), label = document.createElement("div");
+    el.className = "tag"; bubble.className = "bubble"; label.className = "name";
+    label.textContent = name;
+    el.append(bubble, label);
+    el.style.display = "none";
+    $("tags").appendChild(el);
+    others.set(id, { name, colour: /^#[0-9a-f]{6}$/i.test(colour) ? colour : "#7a7f87", buf: [], v: null, phase: 0,
+                     el, label, bubble, until: 0, seen: null });
+  }
+  function dropOther(id) { const o = others.get(id); if (o) { o.el.remove(); others.delete(id); } }
+  function onMessage(m) {
+    if (m.t === "welcome") {
+      myId = m.id; lastSent = null;
+      for (const [id, n, c] of m.players) addOther(id, n, c);
+      for (const e of m.edits) applyEdit(e);
+      const names = m.players.map(p => p[1]);
+      say(names.length ? `Playing together: ${names.join(", ")} ${names.length === 1 ? "is" : "are"} here. Enter to chat.`
+                       : "Playing together: you are the first one here. Friends who open this place join you.");
+    } else if (m.t === "join") { addOther(m.id, m.n, m.c); say(`${m.n} joined`); }
+    else if (m.t === "bye") { dropOther(m.id); say(`${m.n} left`); }
+    else if (m.t === "s") {
+      const now = performance.now();
+      for (const [id, ...v] of m.p) {
+        const o = others.get(id);
+        if (!o) continue;
+        const prev = o.buf[o.buf.length - 1];
+        // after standing still there was no news for a while: start the move from where they stood, just now
+        if (prev && now - prev.t > 250) o.buf.push({ t: now - 100, v: prev.v });
+        o.buf.push({ t: now, v });
+        o.got = (o.got || 0) + 1;
+        if (o.buf.length > 40) o.buf.splice(0, o.buf.length - 40);
+      }
+    } else if (m.t === "say") {
+      say(`<${m.n}> ${m.x}`);
+      const o = others.get(m.id);
+      if (o) { o.bubble.textContent = m.x; o.bubble.style.display = "block"; o.until = performance.now() + 7000; }
+    } else if (m.t === "b") applyEdit(m.e);
+    else if (m.t === "name") {
+      const o = others.get(m.id);
+      if (o) { o.name = m.n; o.label.textContent = m.n; }
+      say(m.id === myId ? `You are ${m.n} now.` : `${m.was} is now ${m.n}`);
+    } else if (m.t === "full") { full = true; say("This place is full (32 players). Try again later."); }
+  }
+  function connect() {
+    if (!APP || full) return;
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?room=${encodeURIComponent(ROOM)}`);
+    sock = ws;
+    ws.onopen = () => { retry = 1000; ws.send(JSON.stringify({ t: "hi", n: me.n, c: me.c })); };
+    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (m && typeof m.t === "string") onMessage(m); };
+    ws.onclose = () => {
+      if (sock !== ws) return;
+      if (myId !== null && others.size) say("Lost the others: trying again…");
+      sock = null; myId = null;
+      for (const id of [...others.keys()]) dropOther(id);
+      setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 15000);
+    };
+  }
+  connect();
+  setInterval(() => {                           // where you are, 10 times a second while you move, else every 2 s
+    if (myId === null) return;
+    const p = player, v = [p.x, p.y, p.z, p.yaw, p.pitch, (p.fly ? 1 : 0) | (p.sneak ? 2 : 0)].map(a => Math.round(a * 1000) / 1000);
+    const now = performance.now();
+    if (lastSent && now - lastSentAt < 2000 && v.every((a, i) => Math.abs(a - lastSent[i]) < 0.004)) return;
+    netSend({ t: "p", v }); lastSent = v; lastSentAt = now;
+  }, 100);
+  function chat(text) {
+    if (myId === null) {
+      say(APP ? "Not connected to the others right now: trying again…"
+              : "No one to talk to: open walk-throughs from the place2mc app to play together.");
+      return;
+    }
+    text = text.slice(0, 200);
+    netSend({ t: "say", x: text });
+    say(`<${me.n}> ${text}`);
+  }
+  function rename(name) {
+    name = (name || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 24);
+    if (!name) { say(`You are ${me.n}. /name <a new name> to change it.`); return; }
+    me.n = name; saveMe();
+    if (myId !== null) netSend({ t: "name", n: name }); else say(`You are ${name} now.`);
+  }
+  function who() {
+    const names = [...others.values()].map(o => o.name);
+    say(myId === null ? `Only you (${me.n}).` : `Here: ${[me.n + " (you)", ...names].join(", ")}`);
+  }
+  function stateAt(o, rt) {                     // where they were at time rt: between the two updates either side
+    const b = o.buf;
+    if (!b.length) return null;
+    while (b.length > 2 && b[1].t < rt - 1000) b.shift();
+    if (rt <= b[0].t) return b[0].v;
+    for (let i = b.length - 1; i >= 0; i--) if (b[i].t <= rt) {
+      if (i === b.length - 1) return b[i].v;  // never guess ahead of the latest
+      const a = b[i], c = b[i + 1], k = (rt - a.t) / (c.t - a.t);
+      return a.v.map((x, j) => j === 5 ? c.v[5] : x + (c.v[j] - x) * k);
+    }
+    return b[0].v;
+  }
+  // the figures: boxes like the game's mobs, in each player's colour, with a dark visor to show where they look
+  const FIG_VS = `#version 300 es
+  layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aCol;
+  uniform mat4 uMVP; uniform vec3 uCam; out vec3 vCol; out float vDist;
+  void main() { vCol = aCol; vDist = distance(aPos, uCam); gl_Position = uMVP * vec4(aPos, 1.0); }`;
+  const FIG_FS = `#version 300 es
+  precision mediump float; in vec3 vCol; in float vDist;
+  uniform vec3 uFog; uniform vec2 uFogRange; uniform float uBright; out vec4 color;
+  void main() { color = vec4(mix(vCol * uBright, uFog, smoothstep(uFogRange.x, uFogRange.y, vDist)), 1.0); }`;
+  const figProg = compile(gl, FIG_VS, FIG_FS), figVao = gl.createVertexArray(), figBuf = gl.createBuffer();
+  gl.bindVertexArray(figVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, figBuf);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  gl.bindVertexArray(null);
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  const FIG_FACES = [[[0,0,0],[0,0,1],[0,1,1],[0,1,0], 0.6], [[1,0,0],[1,1,0],[1,1,1],[1,0,1], 0.6],   // -x, +x
+                     [[0,1,0],[0,1,1],[1,1,1],[1,1,0], 1.0], [[0,0,0],[1,0,0],[1,0,1],[0,0,1], 0.5],   // top, bottom
+                     [[0,0,0],[0,1,0],[1,1,0],[1,0,0], 0.8], [[0,0,1],[1,0,1],[1,1,1],[0,1,1], 0.8]];  // front, back
+  function cuboid(out, at, yaw, lo, hi, col, pivot, swing) {
+    // in the figure's own frame (x right, y up, -z forward): turn by swing about x round the pivot, then to face yaw
+    const c = Math.cos(yaw), s = Math.sin(yaw), cs = Math.cos(swing), ss = Math.sin(swing);
+    const P = q => {
+      const lx = q[0] ? hi[0] : lo[0], ly = q[1] ? hi[1] : lo[1], lz = q[2] ? hi[2] : lo[2];
+      const dy = ly - pivot[1], dz = lz - pivot[2];
+      const ry = pivot[1] + dy * cs - dz * ss, rz = pivot[2] + dy * ss + dz * cs;
+      return [at[0] + lx * c - rz * s, at[1] + ry, at[2] + lx * s + rz * c];
+    };
+    for (const [a, b, cc, d, shade] of FIG_FACES) {
+      const A = P(a), B = P(b), C = P(cc), D = P(d), k = col.map(v => v * shade);
+      for (const V of [A, B, C, A, C, D]) out.push(V[0], V[1], V[2], k[0], k[1], k[2]);
+    }
+  }
+  const FIG = 0.9;                              // the figure is 1.8 blocks tall, like you
+  const part = (x0, y0, z0, x1, y1, z1) => [[x0 * FIG, y0 * FIG, z0 * FIG], [x1 * FIG, y1 * FIG, z1 * FIG]];
+  const PARTS = {
+    legL: part(-0.25, 0, -0.125, 0, 0.75, 0.125), legR: part(0, 0, -0.125, 0.25, 0.75, 0.125),
+    body: part(-0.25, 0.75, -0.125, 0.25, 1.5, 0.125),
+    armL: part(-0.5, 0.75, -0.125, -0.25, 1.5, 0.125), armR: part(0.25, 0.75, -0.125, 0.5, 1.5, 0.125),
+    head: part(-0.25, 1.5, -0.25, 0.25, 2.0, 0.25), visor: part(-0.2, 1.7, -0.27, 0.2, 1.82, -0.25),
+  };
+  const HIP = [0, 0.75 * FIG, 0], SHOULDER = [0, 1.375 * FIG, 0], NECK = [0, 1.5 * FIG, 0];
+  const LEGS = rgb("#3b3f47"), HEAD = rgb("#d8c3a5"), VISOR = rgb("#20242a");
+  let figCount = 0, lastFig = 0;
+  function drawPlayers(mvp, eye, bright, fog, fogRange, now) {
+    const dt = Math.min(0.1, (now - (lastFig || now)) / 1000), rt = now - NET_DELAY, v = [];
+    lastFig = now;
+    for (const o of others.values()) {
+      const st = stateAt(o, rt);
+      o.v = st;
+      if (!st) continue;
+      const [x, y, z, yaw, pitch, flags] = st;
+      const speed = o.seen && dt > 0 ? Math.hypot(x - o.seen[0], z - o.seen[1]) / dt : 0;
+      o.seen = [x, z];
+      o.phase += speed * dt * 2.2;
+      const amp = flags & 1 ? 0 : Math.min(1, speed / 4.3) * 0.75, a = Math.sin(o.phase) * amp;
+      const at = [x, y - (flags & 2 ? 0.12 : 0), z], shirt = rgb(o.colour), sleeve = shirt.map(c => c * 0.85);
+      cuboid(v, at, yaw, ...PARTS.legL, LEGS, HIP, a);
+      cuboid(v, at, yaw, ...PARTS.legR, LEGS, HIP, -a);
+      cuboid(v, at, yaw, ...PARTS.body, shirt, HIP, 0);
+      cuboid(v, at, yaw, ...PARTS.armL, sleeve, SHOULDER, -a);
+      cuboid(v, at, yaw, ...PARTS.armR, sleeve, SHOULDER, a);
+      cuboid(v, at, yaw, ...PARTS.head, HEAD, NECK, pitch);
+      cuboid(v, at, yaw, ...PARTS.visor, VISOR, NECK, pitch);
+    }
+    figCount = v.length / 6;
+    if (!figCount) return;
+    gl.useProgram(figProg);
+    gl.uniformMatrix4fv(gl.getUniformLocation(figProg, "uMVP"), false, new Float32Array(mvp));
+    gl.uniform3fv(gl.getUniformLocation(figProg, "uCam"), eye);
+    gl.uniform3fv(gl.getUniformLocation(figProg, "uFog"), fog);
+    gl.uniform2fv(gl.getUniformLocation(figProg, "uFogRange"), fogRange);
+    gl.uniform1f(gl.getUniformLocation(figProg, "uBright"), bright);
+    gl.bindBuffer(gl.ARRAY_BUFFER, figBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(figVao);
+    gl.disable(gl.CULL_FACE);
+    gl.drawArrays(gl.TRIANGLES, 0, figCount);
+    gl.enable(gl.CULL_FACE);
+    gl.bindVertexArray(null);
+    gl.useProgram(prog);
+  }
+  function placeTags(mvp, eye, now) {           // names (and what they just said) over their heads, up to 64 blocks away
+    const W = innerWidth, H = innerHeight;
+    for (const o of others.values()) {
+      const st = o.v;
+      let show = false;
+      if (st && Math.hypot(st[0] - eye[0], st[1] - eye[1], st[2] - eye[2]) < 64) {
+        const x = st[0], y = st[1] + 2.0 - (st[5] & 2 ? 0.12 : 0), z = st[2];
+        const cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12], cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+        const cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+        if (cw > 0.1) {
+          show = true;
+          o.el.style.transform = `translate(${(cx / cw * 0.5 + 0.5) * W}px, ${(0.5 - cy / cw * 0.5) * H}px) translate(-50%, -100%)`;
+        }
+      }
+      o.el.style.display = show ? "flex" : "none";
+      if (o.until && now > o.until) { o.bubble.style.display = "none"; o.until = 0; }
+    }
+  }
+  $("tChat").addEventListener("touchstart", e => { e.preventDefault(); openCommand(""); });
 
   // ---------------------------------------------------------------- drawing
   function resize() {
@@ -2079,6 +2318,9 @@ async function main() {
       gl.activeTexture(gl.TEXTURE0);
       gl.useProgram(prog);
     }
+    if (others.size)                            // the others, before water and glass so those blend over them
+      drawPlayers(mvp, eye, shade ? 0.35 + 0.65 * L.day : 1, skyLow,
+                  under ? [2, 26] : [dist - Math.min(Math.max(dist / 10, 4), 64), dist], now);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
@@ -2089,6 +2331,7 @@ async function main() {
     gl.enable(gl.CULL_FACE);
     gl.depthMask(true);
     gl.bindVertexArray(null);
+    if (others.size) placeTags(mvp, eye, now);
     // the corner text, like the game's F3 screen but short
     frames++;
     if (now - fpsTime > 500) { fps = Math.round(frames * 1000 / (now - fpsTime)); frames = 0; fpsTime = now; }
@@ -2117,7 +2360,8 @@ async function main() {
                     buildAll: () => { let n = 0; while (buildSome(2000)) n++; return n; },
                     setTime: i => { timeIndex = i; shadowDirty = true; }, setShaders: i => { shaderLevel = i; shadowDirty = true; },
                     go: { GO, findPlaces, runCommand, openCommand, openMap, closeOverlay, teleport, groundAt, overlay: () => overlay,
-                          toBlocks, landAt, APP, making: () => making } };
+                          toBlocks, landAt, APP, making: () => making },
+                    net: { others, me, room: ROOM, id: () => myId, chat, rename, figures: () => figCount, stateAt, feed: onMessage } };
 }
 main().catch(e => { $("title").textContent = "Something went wrong"; setStatus(String(e && e.message || e)); console.error(e); });
 </script>
