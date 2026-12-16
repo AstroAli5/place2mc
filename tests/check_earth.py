@@ -100,6 +100,7 @@ def read_structures(folder, meta):
                for p in nbt["palette"]]
         sx, sy, sz = (int(v) for v in nbt["size"])
         assert (sx, sz, sy) == (t["w"], t["d"], t["h"]), (t, sx, sy, sz)
+        assert t["n"] == len(nbt["blocks"]), (t, len(nbt["blocks"]))       # the count earth.py frees memory by
         for b in nbt["blocks"]:
             x, y, z = (int(v) for v in b["pos"])
             out[(t["x"] + x, y, t["z"] + z)] = pal[int(b["state"])]

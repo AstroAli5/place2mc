@@ -12,6 +12,7 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -28,13 +29,46 @@ POS = r"entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]"
 fails, log, cond = [], [], threading.Condition()
 
 
+def show(title, lines):
+    print(f"    {title}:")
+    for line in lines:
+        print("    | " + line.rstrip()[-220:])
+
+
+def diagnose():
+    """After the first failure: what the server and earth.py were doing (the server thread and the memory, from
+    jcmd; earth.py's threads, from kill -USR1), and the server's own log and crash report."""
+    try:
+        pid = subprocess.run(["pgrep", "-f", "server.jar"], capture_output=True, text=True, timeout=30).stdout.split()
+        if pid:
+            heap = subprocess.run(["jcmd", pid[0], "GC.heap_info"], capture_output=True, text=True, timeout=60).stdout
+            show("the server's memory", heap.splitlines()[1:8])
+            dump = subprocess.run(["jcmd", pid[0], "Thread.print"], capture_output=True, text=True, timeout=60).stdout
+            part = dump.split('"Server thread"', 1)
+            if len(part) == 2:
+                show("the server thread", ('"Server thread"' + part[1]).split("\n\n")[0].splitlines()[:30])
+    except Exception as exc:
+        print(f"    (no thread dump: {exc})")
+    if proc is not None and proc.poll() is None and hasattr(signal, "SIGUSR1"):
+        at = len(log)
+        os.kill(proc.pid, signal.SIGUSR1)
+        time.sleep(3)
+        show("earth.py's threads", [l for l in log[at:at + 60] if l])
+    latest = folder / "logs" / "latest.log"
+    if latest.exists():
+        show("the server's own log, last lines", latest.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
+    crashes = sorted((folder / "crash-reports").glob("*.txt"))
+    if crashes:
+        show(f"crash report {crashes[-1].name}", crashes[-1].read_text(encoding="utf-8", errors="replace").splitlines()[:70])
+
+
 def check(ok, what):
     print(("  ok    " if ok else "  FAIL  ") + what, flush=True)
     if not ok:
         fails.append(what)
-        print("    the console's last lines:")
-        for line in [l for l in log[-50:] if l]:
-            print("    | " + line[-220:])
+        show("the console's last lines", [l for l in log[-50:] if l])
+        if len(fails) == 1:
+            diagnose()
 
 
 proc, reading = None, None
@@ -176,6 +210,23 @@ try:
               f"{len(samples)} blocks from the structure files are in the world, in place"
               + (f" ({len(renamed)} under a newer name: {sorted(set(renamed))})" if renamed else "")
               + (f"; missing: {wrong[:4]}" if wrong else ""))
+
+        # once a place is built the game has let go of its parts (else memory fills up place by place): with one
+        # part's file away, asking for that part again finds nothing
+        tl = meta["tiles"][0]
+        away = [f for f in (folder / "earth" / "generated" / "place2mc" / d / cid / f"{tl['name']}.nbt"
+                            for d in ("structures", "structure")) if f.exists()]
+        for f in away:
+            f.rename(f.with_suffix(".away"))
+        x0, z0 = ox + tl["x"], oz + tl["z"]
+        ask(f"forceload add {x0} {z0} {x0 + tl['w'] - 1} {z0 + tl['d'] - 1}", r"(?i)marked|force ?load")
+        time.sleep(1)
+        r = ask(f"place template place2mc:{cid}/{tl['name']} {x0} {meta['y_min']} {z0}", r"(?i)template|not loaded", 60)
+        for f in away:
+            f.with_suffix(".away").rename(f)
+        check(bool(away) and r is not None and re.search(r"(?i)no template", r.string) is not None,
+              "once a place is built the game keeps none of its parts in memory: "
+              + (r.string.split("]: ", 1)[-1][-120:] if r else "no answer"))
 
         t = time.time()
         m2, at2 = go("43.7392,7.4258", 120)

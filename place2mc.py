@@ -4280,7 +4280,8 @@ def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE):
     """The built area as structure files (the format a structure block saves), tile x tile blocks each, for /place
     template in a running world: folder/<name>.nbt for every tile that is not empty. Their blocks keep the chunk
     files' DataVersion (1.18.2), so newer versions upgrade them as they do the chunks. Sign text goes in each sign's
-    block entity; beds get theirs from the game. Returns the tiles: name, x, z (from the north-west corner), w, d, h."""
+    block entity; beds get theirs from the game. Returns the tiles: name, x, z (from the north-west corner), w, d, h,
+    n (blocks in it) and probe (its highest block)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     texts = {(int(y), int(z), int(x)): (lines, colour) for y, z, x, _, lines, colour in signs}
@@ -4318,7 +4319,7 @@ def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE):
             ys, zs, xs = np.nonzero(sub[:top] != AIR)
             k = int(np.argmax(ys))                                   # its highest block: one to look for once placed
             tiles.append({"name": name, "x": x0, "z": z0, "w": int(sub.shape[2]), "d": int(sub.shape[1]), "h": top,
-                          "probe": [int(xs[k]), int(ys[k]), int(zs[k])]})
+                          "n": int(n + len(extra)), "probe": [int(xs[k]), int(ys[k]), int(zs[k])]})
     return tiles
 
 

@@ -16,12 +16,14 @@ world's generated/place2mc/structure folder and /place template puts them in, 80
 force-loaded while it is placed. The server never has its files written behind its back. The console works as
 usual: type server commands there."""
 import argparse
+import faulthandler
 import json
 import math
 import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -35,6 +37,10 @@ import mcserver  # noqa: E402
 
 WORLD = "earth"
 BUILD_TIMEOUT = 15 * 60                         # seconds a place may take to download and build
+MEMORY = "4G"                                   # the server's memory unless setup was given --memory
+# The game keeps every structure file it has placed in memory until /reload (a dense city is tens of millions of
+# blocks): after this many blocks, and after each place, it is told to let go of them.
+RELEASE_BLOCKS = 3_000_000
 PACK = "place2mc_earth"
 EULA = "https://aka.ms/MinecraftEULA"
 CHAT = re.compile(r"\]: (?:\[Not Secure\] )?<([^>]{1,40})> !(go|where|help)\b ?(.*)$")
@@ -72,7 +78,7 @@ def datapack(world):
         'where it really is on Earth and you go there. !where says where you are."\n', encoding="utf-8")
 
 
-def setup(folder, version, accept, offline=False):
+def setup(folder, version, accept, offline=False, memory=None):
     folder = Path(folder)
     if not accept:
         print(f"Mojang's Minecraft server only runs if you accept the Minecraft EULA: {EULA}")
@@ -98,7 +104,9 @@ def setup(folder, version, accept, offline=False):
         world.mkdir(parents=True, exist_ok=True)
         place2mc.write_level_dat(world, "place2mc Earth", (0, 64, 0), datapacks=("file/" + PACK,))
         datapack(world)
-    state_file(folder).write_text(json.dumps({"version": vid, "cells": {}, "lobby": False}, indent=1))
+    state = load_state(folder)                     # setting up again keeps the record of the places built
+    state.update({"version": vid, "memory": memory or state.get("memory") or MEMORY})
+    save_state(folder, state)
     print(f"Ready. Start it with:  python earth.py run \"{folder}\"")
 
 
@@ -155,14 +163,22 @@ def spot_in(folder, cid, x, z, reach=96):
 class Earth:
     def __init__(self, folder):
         self.folder = Path(folder)
-        self.server = mcserver.Server((self.folder / "server.jar").resolve(), self.folder)
-        self.jobs, self.n = queue.Queue(), 0
+        self.server = mcserver.Server((self.folder / "server.jar").resolve(), self.folder,
+                                      memory=load_state(self.folder).get("memory") or MEMORY)
+        self.jobs, self.n, self.held = queue.Queue(), 0, 0
         self.lock = threading.Lock()
 
     def status(self, text):
         print(f"place2mc: {text}", flush=True)
 
     # -------------------------------------------------------------------------------------------- building
+    def release(self):
+        """/reload: the game forgets the structure files it has loaded (they stay on disk), freeing their memory."""
+        if self.held:
+            self.server.run("reload", r"(?i)reload", 120)
+            self.server.run("time query gametime", r"time is \d+", 600)
+            self.held = 0
+
     def build(self, cell, lat, lon, who, name):
         """Build a cell (place2mc.py --structures) and place it in the world."""
         cid = earthgrid.cell_id(cell)
@@ -212,8 +228,12 @@ class Earth:
             if done is None or said or there is None or there.group(1) != "passed":
                 raise ValueError(f"the game did not place part {tl['name']}: "
                                  + (said[0].split("]: ", 1)[-1] if said else "no answer" if done is None else "its blocks are not there"))
+            self.held += tl.get("n", 0)
+            if self.held >= RELEASE_BLOCKS:
+                self.release()
             if (i + 1) % 10 == 0 and i + 1 < len(tiles):
                 say(s, who, f"Building {name}: {100 * (i + 1) // len(tiles)}%")
+        self.release()
         with self.lock:
             state = load_state(self.folder)
             state["cells"][cid] = {"name": name, "lat": clat, "lon": clon, "origin": [ox, oz], "y_min": meta["y_min"],
@@ -277,6 +297,10 @@ class Earth:
             except Exception as exc:                                   # one bad request never stops the server
                 self.status(f"{who}: {arg}: {type(exc).__name__}: {exc}")
                 say(self.server, who, "Something went wrong; try again.")
+            try:
+                self.release()                                         # also after a place that failed half way
+            except Exception:
+                pass
 
     def lobby(self):
         """The first time: a platform at the world's spawn, where newcomers arrive."""
@@ -296,6 +320,8 @@ class Earth:
             save_state(self.folder, state)
 
     def run(self):
+        if hasattr(signal, "SIGUSR1"):           # kill -USR1 <pid>: what every thread is doing, in this window
+            faulthandler.register(signal.SIGUSR1, all_threads=True)
         s = self.server
         if not s.wait_for(r"Done \(", 900):
             print("\n".join(l for l in s.log[-40:] if l))
@@ -348,11 +374,13 @@ def main():
     a.add_argument("--version", default="latest", help="Minecraft version (default: the newest release; 1.21.4 or newer)")
     a.add_argument("--accept-eula", action="store_true", help=f"you accept the Minecraft EULA ({EULA})")
     a.add_argument("--offline", action="store_true", help="online-mode=false (no Minecraft accounts checked; for tests)")
+    a.add_argument("--memory", help=f"memory for the server, e.g. 6G (default {MEMORY}; a busy server with many "
+                                    "players wants more)")
     r = sub.add_parser("run", help="start the server")
     r.add_argument("folder")
     args = ap.parse_args()
     if args.what == "setup":
-        setup(args.folder, args.version, args.accept_eula, args.offline)
+        setup(args.folder, args.version, args.accept_eula, args.offline, args.memory)
     else:
         earth = Earth(args.folder)
         try:
