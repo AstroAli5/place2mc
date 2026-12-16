@@ -13,7 +13,7 @@ BASE = "https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/dat
 out = Path(sys.argv[1])
 versions = sys.argv[2:] or ["1.18", "1.20", "1.21.4", "26.1"]
 for version in versions:
-    for name in ("blocks", "blockCollisionShapes", "biomes"):
+    for name in ("blocks", "blockCollisionShapes", "biomes", "commands"):    # commands: for check_go_packs.py
         target = out / "pc" / version / f"{name}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         try:

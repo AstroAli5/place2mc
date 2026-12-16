@@ -373,8 +373,9 @@ def level_dat(name, spawn):
     return struct.pack("<ii", 10, len(body)) + body
 
 
-def export_mcworld(vol, biomes, out_path, name, spawn, icon=None, signs=(), autumn=False):
-    """Write a .mcworld file (a zip of the world folder) for Minecraft Bedrock 1.21.120 and newer."""
+def export_mcworld(vol, biomes, out_path, name, spawn, icon=None, signs=(), autumn=False, go=None):
+    """Write a .mcworld file (a zip of the world folder) for Minecraft Bedrock 1.21.120 and newer. go: the places for
+    /function go/<place> (gopack.places), put in a behaviour pack of the world's own."""
     out_path = Path(out_path)
     entries = load_table()
     palette_bytes = [palette_entry(e) for e in entries]
@@ -390,6 +391,9 @@ def export_mcworld(vol, biomes, out_path, name, spawn, icon=None, signs=(), autu
     if autumn:                                          # autumn leaves: a resource pack of the world's own
         import autumn as autumn_pack
         autumn_pack.bedrock_pack(stage, name)
+    if go is not None:                                  # /go in the game: a behaviour pack of the world's own
+        import gopack
+        gopack.bedrock_pack(stage, go, name, spawn)
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted(stage.rglob("*")):
             if path.is_file():

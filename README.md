@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 2.3.1" src="https://img.shields.io/badge/version-2.3.1-ff8a3d">
+  <img alt="Version 2.4" src="https://img.shields.io/badge/version-2.4-ff8a3d">
   <img alt="Java 1.21.4+" src="https://img.shields.io/badge/Minecraft%20Java-1.21.4%2B-62b47a">
   <img alt="Bedrock 1.21.120+" src="https://img.shields.io/badge/Bedrock-1.21.120%2B-3c8527">
   <img alt="Walk-through in any browser" src="https://img.shields.io/badge/walk--through-any%20browser-e8833a">
@@ -123,6 +123,26 @@ asks the app, which finds the place, makes an 800 by 800 block walk-through of i
 how far it has got) and opens it where you asked: at the main door if it is a building. Every place you go to is kept
 in **Your places** (a folder `place2mc places` in your home folder) and shown in gold on the app's map, so going back
 is instant. The same works from the app: pick a spot and press **Walk around it**.
+
+### /go in the real game
+
+The Java and Bedrock worlds have `/go` too, like WorldCraft: every named building, street and area of the place is a
+function in a pack inside the world, and takes you to the same spot as the walk-through's `/go` (out of a building's
+main door, facing it).
+
+| | Java | Bedrock |
+|---|---|---|
+| go to a place | `/function go:old_main` (type `/function go:` and press Tab to see them all) | `/function go/old_main` (the suggestions list them) |
+| list the places | `/function go:list` | `/function go/list` |
+| back to the start | `/function go:start` | `/function go/start` |
+
+Names are written the way commands take them: `Café de Paris` is `cafe_de_paris`; a name in another script uses its
+English name from the map (`ميدان التحرير` with the English name Tahrir Square is `tahrir_square`), or `place_1`,
+`place_2`... if the map has none. The
+Java pack (`datapacks/place2mc_go`) is turned on in the world for Java 1.21.4 and newer; the Bedrock one
+(`behavior_packs/place2mc_go`) is applied by the world itself. Bedrock turns off achievements in any world with a
+behaviour pack, and these worlds have cheats on anyway. Worlds built into an existing world with `--world` (Java 1.18
+to 1.21.3) do not get it.
 
 The app looks names up with OpenStreetMap's Nominatim and downloads the map from the Overpass API. Both are free
 services run on donated servers with usage rules: Nominatim allows at most one request a second and no
@@ -411,6 +431,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.4** | `/go` in the real game, like WorldCraft: in Java `/function go:` and Tab through every building, street and area of the place (`/function go:old_main`), in Bedrock `/function go/old_main`; `go:list` and `go:start`; the same spots as the walk-through's `/go`, from packs inside the worlds. |
 | **2.3.1** | Autumn only where it really happens: leaves turn only in climates with a cold season, so deserts, hot steppes and the tropics (Cairo, Phoenix, Dubai, Singapore) stay green, while New York, Tokyo and Venice still turn; the same rule in the walk-through and the Java and Bedrock worlds. The site now shows every place in the newest walk-through, so fixes reach places made before them. |
 | **2.3** | Online, for anyone: a public site with a globe of places (click to walk, + to ask for any place on Earth, made every 3 hours by GitHub Actions), online rooms on Cloudflare's free plan; notes left at places (`/note`), races with a top-10 board (`/race`, `/board`), tag (`/tag`), the same on the Wi-Fi; a skill to make your own |
 | **2.2** | Play together: friends on the same Wi-Fi join you in any of your places (`--share`, or the play-together files); everyone sees everyone as a figure with a name, moves glide, Enter chats (bubbles over heads), building and doors are shared and kept for whoever comes later; `/name`, `/who`; friends can walk, chat, build and `/go` to your places, only your computer can make new ones |
@@ -454,7 +475,7 @@ name and state was checked against the game's own block lists from PrismarineJS/
 town checks the details one by one (crossings, walls, rails, bridges, the tunnel, the lake, street names, road signs,
 the bus shelter, hydrants, bins, lamps). In a browser, tests measure the movement against the game, count the
 footsteps, notes and bird calls, try the building and the Spotify box, and run the whole app from map to world.
-`tests/walk_go.py` checks that every `/go` spot has room to stand and ground underfoot, and tries the command line,
+`tests/check_go_packs.py` builds both editions and parses every `/function go` command in the game's own command trees (Java 1.21.4, 1.21.5, 1.21.8 and 26.1, from minecraft-data), then checks that each place lands you in open air on solid ground in the world as written, and that Bedrock goes to the same spots. `tests/walk_go.py` checks that every `/go` spot has room to stand and ground underfoot, and tries the command line,
 the map and the corner map; `tests/app_go.py` runs the app and goes to a new place, a name, a place already made,
 and cancels one, all in a browser; `tests/walk_doors.py` really walks through a door. `tests/room_check.py` talks to
 the rooms with a small WebSocket client of its own (handshake, positions, chat, building, late joiners, leaving, and

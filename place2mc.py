@@ -4351,7 +4351,7 @@ def choose_spawn(vol, ground, surface, near=None):
     return 0, Y_MIN + int(surface[size // 2, size // 2]) + 2, 0
 
 
-def write_level_dat(world_dir, name, spawn, seed=None):
+def write_level_dat(world_dir, name, spawn, seed=None, datapacks=()):
     """level.dat for a new creative, peaceful world that is empty outside the converted area (a void world),
     with the same fields and types Minecraft 1.21.4 saves. It is always noon and never rains."""
     seed = int(time.time() * 1000) & ((1 << 63) - 1) if seed is None else seed
@@ -4384,7 +4384,7 @@ def write_level_dat(world_dir, name, spawn, seed=None):
         + nbt_byte("raining", 0) + nbt_int("rainTime", 0) + nbt_byte("thundering", 0) + nbt_int("thunderTime", 0)
         + nbt_int("clearWeatherTime", 0)
         + nbt_list("ServerBrands", 8, strings(["vanilla"]))
-        + nbt_compound("DataPacks", nbt_list("Enabled", 8, strings(["vanilla"]))
+        + nbt_compound("DataPacks", nbt_list("Enabled", 8, strings(["vanilla", *datapacks]))
                        + nbt_list("Disabled", 8, strings(["minecart_improvements", "redstone_experiments",
                                                           "trade_rebalance"])))
         + nbt_compound("GameRules", b"".join(nbt_string(k, v) for k, v in rules.items()))
@@ -4622,14 +4622,17 @@ def main():
     if autumn_now and args.edition in ("java", "both") and not args.walk_only:
         pack = autumn.java_pack(out_dir / f"Autumn leaves for {world_name} (Java resource pack).zip", world_name)
         print(f"Autumn leaves: {pack} (Java: Options > Resource Packs > Open Pack Folder, put it there, turn it on)")
+    # /go: where each named place takes you, for the walk-through and for the game worlds' /function go
+    labels = place_labels(elements, lat, lon, size, bmap, build_map.details)
+    go = go_places(vol, ground, build_volume.surface, labels, getattr(build_volume, "doors", {}))
+    import gopack                                                     # gopack.py sits next to this file
+    go_game = gopack.places(go, ground.shape[0], Y_MIN, gopack.aliases_from(elements))
     if not args.no_walk or args.walk_only:
         sys.path.insert(0, str(Path(__file__).resolve().parent))      # walkdata.py and mcrender.py sit next to this file
         import walkdata
         credit = "Map data © OpenStreetMap contributors" + (
             ", Overture Maps Foundation, ESA WorldCover" if any(e.get("id", 0) >= 9_000_000_000_000 for e in elements) else "") + (
             " · Heights: USGS 3DEP LiDAR" if lidar is not None else "")
-        labels = place_labels(elements, lat, lon, size, bmap, build_map.details)
-        go = go_places(vol, ground, build_volume.surface, labels, getattr(build_volume, "doors", {}))
         walk = walkdata.export(vol, out_dir / f"Walk around {world_name}.html", spawn, world_name, textures=args.textures,
                                credit=credit, latlon=(lat, lon), signs=getattr(build_volume, "signs", ()), spawn_yaw=spawn_yaw,
                                labels=labels, go=go, climate=climate["code"])
@@ -4642,16 +4645,19 @@ def main():
         import bedrock
         mcworld = bedrock.export_mcworld(vol, biomes, out_dir / f"{world_name}.mcworld", world_name, spawn,
                                          Image.open(preview), signs=getattr(build_volume, "signs", ()),
-                                         autumn=autumn_now)
+                                         autumn=autumn_now, go=go_game)
         print(f"Bedrock world: {mcworld} (double-click it to add it to Minecraft Bedrock 1.21.120 or newer)")
         print(f"MCWORLD: {mcworld.resolve()}")
+        print(f"  In Bedrock: /function go/<place> for {len(go_game)} places, /function go/list lists them")
         if args.edition == "bedrock":
             print(f"WORLD: {out_dir.resolve()}")
             return
     n_regions, n_chunks = write_world(vol, out_dir, biomes, getattr(build_volume, "signs", ()))
     print(f"Wrote {n_chunks} chunks in {n_regions} region files to {out_dir / 'region'}")
     if args.creating:
-        write_level_dat(out_dir, world_name, spawn)
+        gopack.java_datapack(out_dir, go_game, world_name, spawn)
+        write_level_dat(out_dir, world_name, spawn, datapacks=("file/" + gopack.PACK,))
+        print(f"  In Java: /function go: then Tab for {len(go_game)} places, /function go:list lists them")
         icon = Image.open(preview).convert("RGB")
         side = min(icon.size) // 2
         cx, cy = icon.size[0] // 2, icon.size[1] // 2
