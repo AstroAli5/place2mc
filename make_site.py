@@ -88,6 +88,35 @@ def requests(places, rooms, most=4):
     return made
 
 
+def in_todays_viewer(page):
+    """A kept place page with its world moved into today's walk-through (app/walk.html), so every fix to the viewer
+    reaches every place without making the place again. A page with no world to take out is returned as it is."""
+    start = page.find("<script>window.WALK_DATA = ")
+    end = page.find(";</script>\n", start) if start >= 0 else -1      # the world's JSON never holds "</" (walkdata.py)
+    viewer = (HERE / "app" / "walk.html").read_text(encoding="utf-8")
+    marker = '<script>\n"use strict";'
+    if end < 0 or viewer.count(marker) != 1:
+        return page
+    world = page[start:end + len(";</script>\n")]
+    new = viewer.replace(marker, world + marker, 1)
+    title = re.search(r"<title>(.*?)</title>", page, re.S)
+    if title:
+        new = new.replace("<title>place2mc walk-through</title>", f"<title>{title.group(1)}</title>", 1)
+    return new
+
+
+def climate_at(lat, lon):
+    """The Köppen code at a place (place2mc.py's climate map), or "" if it cannot be read."""
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import place2mc
+        return place2mc.koppen_at(lat, lon)
+    except Exception as exc:                                               # no climate is no reason to stop the site
+        print(f"(no climate for {lat}, {lon}: {exc})")
+        return ""
+
+
 def site(places, out, rooms=""):
     """Write the site: index.html (the globe), places.json, and p/<id>/ (the walk-through, joined to the online rooms,
     and a small preview picture)."""
@@ -103,8 +132,9 @@ def site(places, out, rooms=""):
             continue
         target = out / "p" / folder.name
         target.mkdir()
-        page = pages[0].read_text(encoding="utf-8")
-        config = json.dumps({"site": "../../", "rooms": rooms, "id": folder.name}).replace("</", "<\\/")
+        page = in_todays_viewer(pages[0].read_text(encoding="utf-8"))
+        config = json.dumps({"site": "../../", "rooms": rooms, "id": folder.name,
+                             "climate": climate_at(meta["lat"], meta["lon"])}).replace("</", "<\\/")
         if "</title>" not in page:
             continue
         (target / "index.html").write_text(page.replace("</title>", f"</title>\n<script>window.PLACE2MC = {config};</script>", 1),

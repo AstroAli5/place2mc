@@ -33,6 +33,21 @@ check(autumn.autumn_amount(-26.1, dt.date(2026, 11, 20)) == 0.0, "Johannesburg i
 check(autumn.autumn_amount(-33.9, dt.date(2026, 5, 1)) > 0.5, "Cape Town in May: autumn")
 check(autumn.autumn_amount(10.0, dt.date(2026, 11, 1)) == 0.0, "the tropics: no autumn")
 
+# autumn needs a climate with a cold season, not only the right latitude: hot deserts and hot steppes (Köppen "h",
+# a year's mean above 18 °C, frost rare) and the tropics never turn; temperate, cold and cold-dry ("k") places do
+for code in ("Cfa", "Cfb", "Cfc", "Csa", "Csb", "Cwa", "Cwb", "Dfa", "Dfb", "Dfc", "Dsa", "Dwa", "Dwb", "BSk", "BWk"):
+    check(autumn.has_autumn(code), f"{code}: leaves turn")
+for code in ("BWh", "BSh", "Af", "Am", "As", "Aw", "ET", "EF", "Ocean"):
+    check(not autumn.has_autumn(code), f"{code}: no autumn")
+check(autumn.has_autumn(None), "no climate known: the latitude alone decides, as before")
+check(autumn.autumn_amount(30.04, dt.date(2026, 12, 1), "BWh") == 0.0, "Tahrir Square (Cairo, BWh) in December: no autumn")
+check(autumn.autumn_amount(33.45, dt.date(2026, 11, 10), "BWh") == 0.0, "Phoenix (BWh) in November: no autumn")
+check(autumn.autumn_amount(40.05, dt.date(2026, 11, 20), "Cfa") == 1.0, "Lancaster (Cfa) on 20 November: full autumn")
+check(autumn.autumn_amount(40.42, dt.date(2026, 11, 10), "BSk") == 1.0, "Madrid (BSk) in November: autumn")
+check(autumn.autumn_amount(40.76, dt.date(2026, 11, 10), "Cfa") == 1.0, "Times Square (Cfa) in November: autumn")
+check(autumn.autumn_amount(-33.9, dt.date(2026, 5, 1), "Csb") > 0.5, "Cape Town (Csb) in May: autumn")
+check(autumn.autumn_amount(4.6, dt.date(2026, 11, 1), "Cfb") == 0.0, "Bogotá (Cfb, near the equator): no seasons")
+
 with tempfile.TemporaryDirectory() as tmp:
     path = autumn.java_pack(Path(tmp) / "pack.zip", "Test Place")
     z = zipfile.ZipFile(path)

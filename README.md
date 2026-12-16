@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.8" src="https://img.shields.io/badge/version-1.8-ff8a3d">
+  <img alt="Version 2.3.1" src="https://img.shields.io/badge/version-2.3.1-ff8a3d">
   <img alt="Java 1.21.4+" src="https://img.shields.io/badge/Minecraft%20Java-1.21.4%2B-62b47a">
   <img alt="Bedrock 1.21.120+" src="https://img.shields.io/badge/Bedrock-1.21.120%2B-3c8527">
   <img alt="Walk-through in any browser" src="https://img.shields.io/badge/walk--through-any%20browser-e8833a">
@@ -411,6 +411,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.3.1** | Autumn only where it really happens: leaves turn only in climates with a cold season, so deserts, hot steppes and the tropics (Cairo, Phoenix, Dubai, Singapore) stay green, while New York, Tokyo and Venice still turn; the same rule in the walk-through and the Java and Bedrock worlds. The site now shows every place in the newest walk-through, so fixes reach places made before them. |
 | **2.3** | Online, for anyone: a public site with a globe of places (click to walk, + to ask for any place on Earth, made every 3 hours by GitHub Actions), online rooms on Cloudflare's free plan; notes left at places (`/note`), races with a top-10 board (`/race`, `/board`), tag (`/tag`), the same on the Wi-Fi; a skill to make your own |
 | **2.2** | Play together: friends on the same Wi-Fi join you in any of your places (`--share`, or the play-together files); everyone sees everyone as a figure with a name, moves glide, Enter chats (bubbles over heads), building and doors are shared and kept for whoever comes later; `/name`, `/who`; friends can walk, chat, build and `/go` to your places, only your computer can make new ones |
 | **2.1** | Go anywhere, like WorldCraft: `/go` to any building, street or park (out of its main door, facing it), or through the app to any place on Earth, made in about half a minute and kept in **Your places** (gold on the app's map); `/tp`, `/places`; a map of the whole place (Tab) to search and click, and a corner map; **Walk around it** in the app; fixes: you could not step from a doorway onto a carpet, and Esc on the map paused the game |

@@ -861,10 +861,14 @@ async function main() {
   const today = new Date(), dayOfYear = Math.floor((today - new Date(today.getFullYear(), 0, 0)) / 864e5);
   // the season of the leaves, where trees lose them in winter (between about 28 and 60 degrees from the equator):
   // they turn from early October, are at their most coloured from late October to late November, and are mostly gone
-  // by mid-December (six months later south of the equator); the walk-through shows them as they are today
+  // by mid-December (six months later south of the equator); the walk-through shows them as they are today. Only where
+  // the climate has a cold season (autumn.py's has_autumn): never in the tropics (A), hot deserts and steppes (BWh, BSh)
+  // or polar climates (E). The climate is the world's own, or the site's for a place made before worlds carried it.
+  const CLIMATE = info.climate || (window.PLACE2MC && typeof window.PLACE2MC === "object" && window.PLACE2MC.climate) || "";
   const AUTUMN = (() => {
     const lat = Math.abs(info.lat || 0);
     if (lat < 28 || lat > 60) return 0;
+    if (CLIMATE && !("CD".includes(CLIMATE[0]) || (CLIMATE[0] === "B" && CLIMATE[2] === "k"))) return 0;
     const d = ((info.lat || 0) < 0 ? dayOfYear + 182 : dayOfYear) % 365;
     if (d < 270 || d > 350) return 0;
     if (d < 298) return (d - 270) / 28;

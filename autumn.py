@@ -35,11 +35,22 @@ TURNS = {
 }
 
 
-def autumn_amount(lat, day=None):
+def has_autumn(climate):
+    """Whether trees turn in a Köppen climate: only where there is a cold season. Not in the tropics (A), the hot
+    deserts and steppes (BWh, BSh: a year's mean above 18 °C, frost rare) or the polar climates (E); yes in the
+    temperate (C) and cold (D) climates and the cold dry ones (BWk, BSk: freezing winters). With no climate known,
+    the latitude alone decides, as it did before. The walk-through (app/walk.html) has the same rule."""
+    if not climate:
+        return True
+    return climate[0] in "CD" or (climate[0] == "B" and climate[2:3] == "k")
+
+
+def autumn_amount(lat, day=None, climate=None):
     """0 to 1: how far into autumn a place is on a day, the same rule as the walk-through's (leaves turn from late
-    September, are fullest in late October and November, and fall by mid-December; none in the tropics or far north)."""
+    September, are fullest in late October and November, and fall by mid-December; none in the tropics or far north,
+    and none in a climate with no cold season: see has_autumn)."""
     day = day or datetime.date.today()
-    if abs(lat) < 28 or abs(lat) > 60:
+    if abs(lat) < 28 or abs(lat) > 60 or not has_autumn(climate):
         return 0.0
     d = (day.timetuple().tm_yday + (182 if lat < 0 else 0)) % 365
     if d < 270 or d > 350:

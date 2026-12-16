@@ -4618,7 +4618,7 @@ def main():
     # autumn: the leaves' colours for today's date here (or --season), as a resource pack for each edition
     sys.path.insert(0, str(Path(__file__).resolve().parent))          # autumn.py sits next to this file
     import autumn
-    autumn_now = {"autumn": True, "summer": False}.get(args.season, autumn.autumn_amount(lat) >= 0.5)
+    autumn_now = {"autumn": True, "summer": False}.get(args.season, autumn.autumn_amount(lat, climate=climate["code"]) >= 0.5)
     if autumn_now and args.edition in ("java", "both") and not args.walk_only:
         pack = autumn.java_pack(out_dir / f"Autumn leaves for {world_name} (Java resource pack).zip", world_name)
         print(f"Autumn leaves: {pack} (Java: Options > Resource Packs > Open Pack Folder, put it there, turn it on)")
@@ -4632,7 +4632,7 @@ def main():
         go = go_places(vol, ground, build_volume.surface, labels, getattr(build_volume, "doors", {}))
         walk = walkdata.export(vol, out_dir / f"Walk around {world_name}.html", spawn, world_name, textures=args.textures,
                                credit=credit, latlon=(lat, lon), signs=getattr(build_volume, "signs", ()), spawn_yaw=spawn_yaw,
-                               labels=labels, go=go)
+                               labels=labels, go=go, climate=climate["code"])
         print(f"Walk-through: {walk} (open it in a browser to walk around, no Minecraft needed)")
         print(f"WALK: {walk.resolve()}")
     if args.walk_only:

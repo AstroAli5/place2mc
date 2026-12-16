@@ -53,8 +53,8 @@ listed = json.loads((root / "place2mc" / "places.json").read_text())
 check([p["name"] for p in listed] == ["Fontvieille", "Monaco"] and all((root / "place2mc" / "p" / p["id"] / "preview.jpg").is_file() for p in listed),
       f"the site lists them, newest first, with pictures ({[p['id'] for p in listed]})")
 page0 = (root / "place2mc" / "p" / listed[1]["id"] / "index.html").read_text()
-check('window.PLACE2MC = {"site": "../../", "rooms": "' + ROOMS + '", "id": "' + listed[1]["id"] + '"}' in page0,
-      "each walk-through knows the site and the online rooms")
+check('window.PLACE2MC = {"site": "../../", "rooms": "' + ROOMS + '", "id": "' + listed[1]["id"] + '", "climate": "Csa"}' in page0,
+      "each walk-through knows the site, the online rooms and its climate (Monaco: Csa)")
 
 static = subprocess.Popen([sys.executable, "-m", "http.server", str(SITE_PORT), "--bind", "127.0.0.1", "--directory", str(root)],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
