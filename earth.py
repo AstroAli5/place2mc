@@ -166,6 +166,9 @@ class Earth:
         self.server = mcserver.Server((self.folder / "server.jar").resolve(), self.folder,
                                       memory=load_state(self.folder).get("memory") or MEMORY)
         self.jobs, self.n, self.held = queue.Queue(), 0, 0
+        # go:to tags whoever ran it place2mc_<this run>_<n> for its job, and takes the tag off after: tags stay on
+        # players and entities across restarts, so a number used in an earlier run must never come round again
+        self.session = format(int(time.time()) % 36 ** 6, "x")
         self.lock = threading.Lock()
 
     def status(self, text):
@@ -299,6 +302,9 @@ class Earth:
                 say(self.server, who, "Something went wrong; try again.")
             try:
                 self.release()                                         # also after a place that failed half way
+                if who.startswith("@e[tag=place2mc_"):                 # their job is done: the tag goes
+                    tag = who[len("@e[tag="):].split(",")[0]
+                    self.server.send(f"tag @e[tag={tag}] remove {tag}")
             except Exception:
                 pass
 
@@ -347,7 +353,7 @@ class Earth:
                     if who == "Server":                               # said by the console itself: no one to take
                         continue
                     self.n += 1
-                    tag = f"place2mc_{self.n}"                        # whoever ran go:to, tagged place2mc_new
+                    tag = f"place2mc_{self.session}_{self.n}"         # whoever ran go:to, tagged place2mc_new
                     s.send(f"tag @e[tag=place2mc_new] add {tag}")
                     s.send(f"tag @e[tag={tag}] remove place2mc_new")
                     who = f"@e[tag={tag},limit=1]"

@@ -239,6 +239,7 @@ try:
     check(ready is not None, "the server starts again, now with the live map")
     ask("forceload add 0 0", r"(?i)marked|force ?load")
     time.sleep(1)
+    ask("kill @e[type=minecraft:armor_stand,tag=gotest]", r"(?i)killed|no entity|found")   # the first run's stand
     ask('summon minecraft:armor_stand 0.5 64 0.5 {Tags:["gotest"],NoGravity:1b,Invulnerable:1b}', r"Summoned new")
     t = time.time()
     m3, at3 = go("43.7384,7.4246", 120)
