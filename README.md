@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 2.4" src="https://img.shields.io/badge/version-2.4-ff8a3d">
+  <img alt="Version 2.4.1" src="https://img.shields.io/badge/version-2.4.1-ff8a3d">
   <img alt="Java 1.21.4+" src="https://img.shields.io/badge/Minecraft%20Java-1.21.4%2B-62b47a">
   <img alt="Bedrock 1.21.120+" src="https://img.shields.io/badge/Bedrock-1.21.120%2B-3c8527">
   <img alt="Walk-through in any browser" src="https://img.shields.io/badge/walk--through-any%20browser-e8833a">
@@ -431,6 +431,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.4.1** | Checked in the real game: Mojang's Minecraft Java server (1.21.4 and the newest release) opens worlds of Monaco and of Tahrir Square in Cairo and runs every `/function go` in them, whenever the converter changes (`.github/workflows/game.yml`); it found a missing part of `level.dat` (the End's dragon fight) that 1.21.4 reported as an error, now written as a new world has it. |
 | **2.4** | `/go` in the real game, like WorldCraft: in Java `/function go:` and Tab through every building, street and area of the place (`/function go:old_main`), in Bedrock `/function go/old_main`; `go:list` and `go:start`; the same spots as the walk-through's `/go`, from packs inside the worlds. |
 | **2.3.1** | Autumn only where it really happens: leaves turn only in climates with a cold season, so deserts, hot steppes and the tropics (Cairo, Phoenix, Dubai, Singapore) stay green, while New York, Tokyo and Venice still turn; the same rule in the walk-through and the Java and Bedrock worlds. The site now shows every place in the newest walk-through, so fixes reach places made before them. |
 | **2.3** | Online, for anyone: a public site with a globe of places (click to walk, + to ask for any place on Earth, made every 3 hours by GitHub Actions), online rooms on Cloudflare's free plan; notes left at places (`/note`), races with a top-10 board (`/race`, `/board`), tag (`/tag`), the same on the Wi-Fi; a skill to make your own |
@@ -489,7 +490,15 @@ a note still there after everyone left, `/go` between places, asking for new one
 Live downloads were checked on GitHub's own computers: the site's first run made Times Square, Tahrir Square,
 Shibuya Crossing, Piazza San Marco and Monaco from the live map, buildings and heights (8 minutes for all five).
 
-Not checked yet: opening the worlds in the real game (the computer this was built on has no Minecraft), two real
+In the real game, on GitHub's own computers: Mojang's Minecraft Java server, for 1.21.4 and for the newest release,
+opens a Monaco world and a Tahrir Square world made from the live map (`.github/workflows/game.yml`,
+`tests/game_server.py`). It must read each world with no errors at all; then a test armour stand runs every
+`/function go`, and the game itself reports where it stands, which way it faces and that the ground under it is
+solid. That run found that 1.21.4 missed the End's dragon fight in `level.dat`, which is now written as a new world
+has it. The server runs with Minecraft's EULA accepted by the owner of this repository, for testing only.
+
+Not checked yet: the Bedrock worlds in the real game, walking the Java worlds in the game's own client (the server
+opened them, but nobody has played them), two real
 computers or phones playing together (the tests ran every player on one computer), the online rooms on Cloudflare
 itself (they were run in Cloudflare's own runtime, locally), place-name search against the live Nominatim, the
 game's own textures for the pictures, Spotify actually playing, and how the walk-through feels on a real phone or
