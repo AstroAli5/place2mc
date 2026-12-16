@@ -1,0 +1,55 @@
+# The worlds in the real game: Mojang's own Minecraft Java server opens place2mc worlds and runs /function go in
+# them (tests/game_server.py). Monaco comes from a saved map; Tahrir Square in Cairo from the live map (names in
+# Arabic). Run for the oldest version the worlds are for (1.21.4) and the newest release.
+# The repository owner accepted the Minecraft EULA (https://aka.ms/MinecraftEULA) for this test server.
+name: Real game
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, game-test]
+    paths: [gopack.py, place2mc.py, bedrock.py, tests/game_server.py, .github/workflows/game.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["1.21.4", "latest"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: What place2mc needs
+        run: python -m pip install --quiet numpy pillow
+
+      - name: Minecraft server ${{ matrix.version }} (Mojang's own, checked against its SHA-1)
+        id: server
+        run: python tests/game_server.py fetch "${{ matrix.version }}" server | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.server.outputs.java }}
+
+      - name: The worlds
+        run: |
+          curl -sSfL -o monaco.osm.gz https://raw.githubusercontent.com/graphhopper/graphhopper/master/core/files/monaco.osm.gz
+          gunzip monaco.osm.gz
+          python place2mc.py --osm-file monaco.osm --center=43.7384,7.4246 --radius 200 --flat --no-overture \
+            --edition java --saves worlds --new-world Monaco
+          python place2mc.py --center=30.0444,31.2357 --radius 200 --no-overture --edition java --saves worlds \
+            --new-world "Tahrir Square" \
+            || echo "::warning::The live map of Tahrir Square could not be downloaded; only Monaco is tested."
+          for w in worlds/*/; do echo "$w: $(ls "$w/datapacks/place2mc_go/data/go/function" | tr '\n' ' ' | cut -c1-600)"; done
+
+      - name: Into the game
+        run: python tests/game_server.py check server worlds/* --accept-eula
