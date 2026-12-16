@@ -86,10 +86,12 @@ class Client:
         return b
 
     def closed(self):
-        self.s.settimeout(2)
+        """The server ends it: hangs up, or says goodbye with a close frame (it then waits for ours)."""
+        self.s.settimeout(4)
         try:
             while True:
-                if not self.s.recv(4096):
+                data = self.s.recv(4096)
+                if not data or b"\x88" in data:
                     return True
         except (socket.timeout, OSError):
             return False

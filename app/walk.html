@@ -77,6 +77,11 @@
                will-change: transform; }
   #tags .name { background: rgba(0, 0, 0, .42); color: #fff; font: 14px/1.25 system-ui, sans-serif; padding: 0 5px;
                 white-space: nowrap; }
+  #tags .name.it { background: #c0392b; font-weight: 700; }
+  #tags .note { position: absolute; left: 0; top: 0; max-width: 220px; background: #fff3a8; color: #3a3000; padding: 4px 8px;
+                border-radius: 3px; box-shadow: 0 2px 5px rgba(0,0,0,.35); font: 13px/1.3 system-ui, sans-serif;
+                overflow-wrap: anywhere; will-change: transform; }
+  #tags .note.mine { background: #d8f3b0; }
   #tags .bubble { display: none; max-width: 240px; background: #fff; color: #111; font: 14px/1.3 system-ui, sans-serif;
                   padding: 4px 9px; border-radius: 12px 12px 12px 3px; box-shadow: 0 1px 4px rgba(0,0,0,.35);
                   overflow-wrap: anywhere; }
@@ -1419,7 +1424,9 @@ async function main() {
     while ($("log").children.length > 8) $("log").firstChild.remove();
     setTimeout(() => d.remove(), 10000);
   };
+  const RACE = { now: null };                   // the race you are in (/race): teleporting ends it
   function teleport(x, y, z, yawDeg) {         // block x, feet layer y, block z
+    if (RACE.now) { say(`Race to ${RACE.now.to} off: no teleporting in a race.`); RACE.now = null; }
     Object.assign(player, { x: x + 0.5, y, z: z + 0.5, vx: 0, vy: 0, vz: 0 });
     if (typeof yawDeg === "number") { player.yaw = yawDeg * Math.PI / 180; player.pitch = 0; }
     while (collides(player.x, player.y, player.z) && player.y < world.H + 2) player.y += 1;
@@ -1449,7 +1456,11 @@ async function main() {
   }
   // /go anywhere on Earth, like WorldCraft: the place2mc app (which served this page) finds the place, makes it if it is
   // not in your places yet (about half a minute), and this page opens it. A page opened as a file has no app behind it.
-  const APP = location.protocol.startsWith("http") && (location.pathname.startsWith("/p/") || location.pathname === "/walk");
+  // where this page lives: on the public site (window.PLACE2MC, written by make_site.py: online rooms, /go finds places on
+  // its globe or asks for new ones), in the place2mc app (Wi-Fi rooms, /go makes places), or opened as a file (alone)
+  const SITE = window.PLACE2MC && typeof window.PLACE2MC === "object" && window.PLACE2MC.site ? window.PLACE2MC : null;
+  const APP = !SITE && location.protocol.startsWith("http") && (location.pathname.startsWith("/p/") || location.pathname === "/walk");
+  const WORLD = !!(APP || SITE);                // can /go leave this map?
   const clearMatch = (p, q) => { const k = nameKey(q); return p.key === k || p.key.startsWith(k) || (" " + p.key).includes(" " + k); };
   function toBlocks(lat, lon) {                // lat, lon -> block x, z on this map (maybe outside it)
     if (typeof info.lat !== "number") return null;
@@ -1465,6 +1476,7 @@ async function main() {
     return [r.ok, await r.json()];
   }
   async function worldGo(q) {
+    if (SITE) return siteGo(q);
     if (!APP) { say(`No place called "${q}" here. To /go anywhere on Earth, open your walk-throughs from the place2mc app.`); return; }
     if (making) { say(`Still making ${making}. Wait a moment, or /go cancel.`); return; }
     let ok, a;
@@ -1491,6 +1503,46 @@ async function main() {
       setTimeout(tick, 1000);
     };
     tick();
+  }
+  // on the public site: the places on its globe, or ask for a new one (the site's builder makes a few every day)
+  const covers = (p, lat, lon) => {
+    const [mLat, mLon] = mPerDeg(p.lat);
+    return Math.max(Math.abs((lon - p.lon) * mLon), Math.abs((p.lat - lat) * mLat)) < (p.radius || 400) - 60;
+  };
+  const sitePage = (p, lat, lon, q) => new URL(`p/${encodeURIComponent(p.id)}/` + (lat === undefined ? ""
+    : "?" + new URLSearchParams({ at: `${lat.toFixed(6)},${lon.toFixed(6)}`, q: q || "" })), new URL(SITE.site, location.href)).href;
+  async function siteGo(q) {
+    let list;
+    try { list = await (await fetch(new URL("places.json", new URL(SITE.site, location.href)))).json(); }
+    catch (e) { say("Could not reach the site's list of places."); return; }
+    let lat, lon, name, full = "";
+    const ll = q.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+    if (ll) { lat = +ll[1]; lon = +ll[2]; name = `${lat.toFixed(4)}, ${lon.toFixed(4)}`; q = ""; }
+    else {
+      const k = nameKey(q), hit = list.find(p => nameKey(p.name) === k) || list.find(p => nameKey(p.name).startsWith(k));
+      if (hit) { say(`Going to ${hit.name} …`); location.href = sitePage(hit); return; }
+      say(`Looking for ${q} …`);
+      let found;
+      try {                                     // OpenStreetMap's Nominatim: once, on Enter only, as its rules ask
+        found = await (await fetch("https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q, format: "jsonv2", limit: "1" }))).json();
+      } catch (e) { say("Could not look the place up (no internet?)."); return; }
+      if (!Array.isArray(found) || !found.length) { say(`No place called "${q}" on Earth. Try adding the city or country.`); return; }
+      lat = +found[0].lat; lon = +found[0].lon; full = found[0].display_name || "";
+      name = found[0].name || full.split(",")[0] || q;
+    }
+    if (!(Math.abs(lat) < 85 && Math.abs(lon) <= 180)) { say("That point is off the map of the world."); return; }
+    const have = list.find(p => covers(p, lat, lon));
+    if (have) { say(`Going to ${have.name} …`); location.href = sitePage(have, lat, lon, q); return; }
+    if (!SITE.rooms) { say(`${name} is not on the globe yet.`); return; }
+    let a;
+    try {
+      a = await (await fetch(SITE.rooms.replace(/\/$/, "") + "/api/requests", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat, lon, name, full }) })).json();
+    } catch (e) { say("Could not reach the site to ask for it."); return; }
+    if (a.have) { location.href = sitePage(a.have, lat, lon, q); return; }
+    say(a.waiting ? `${a.waiting.name} is already on the list to be made: look for it on the globe soon.`
+      : a.asked ? `${name} is not on the globe yet, so it has been asked for. New places are made every few hours: look for it on the globe.`
+      : a.error || "That did not work.");
   }
   async function worldCancel() {
     if (!APP || !making) { say("Nothing to stop."); return; }
@@ -1530,7 +1582,7 @@ async function main() {
         return;
       }
       const found = findPlaces(arg);
-      if (found.length && (clearMatch(found[0], arg) || !APP)) {
+      if (found.length && (clearMatch(found[0], arg) || !WORLD)) {
         goPlace(found[0]);
         if (found.length > 1) say("Also: " + found.slice(1, 5).map(p => p.name).join(" · "));
       } else worldGo(arg);
@@ -1547,8 +1599,13 @@ async function main() {
         + (list.length > 24 ? " …" : "") : `No place matches "${arg}".`);
     } else if (c === "help") {
       say("/go <a place here or anywhere on Earth>, /go <lat>, <lon>, /go cancel, /tp <x> <y> <z>, /places [words], " +
-          "/name <your name>, /who. Tab: the map. Enter: chat with the others here.");
+          "/name <your name>, /who, /note <words> (or /note: the notes near you), /race <place>, /board <place>, /tag. " +
+          "Tab: the map. Enter: chat with the others here.");
     } else if (c === "name") rename(arg);
+    else if (c === "note" || c === "notes") note(arg);
+    else if (c === "race") startRace(arg);
+    else if (c === "board") board(arg);
+    else if (c === "tag") { if (connected("Tag")) netSend({ t: "tag" }); }
     else if (c === "who") who();
     else say(`Unknown command: /${cmd}. Try /help.`);
   }
@@ -1658,8 +1715,8 @@ async function main() {
   $("mapq").addEventListener("keydown", e => {
     e.stopPropagation();
     const q = $("mapq").value.trim();
-    if (e.key === "Enter" && matches.length && (clearMatch(matches[0], q) || !APP)) { const p = matches[0]; closeOverlay(); goPlace(p); }
-    else if (e.key === "Enter" && q && APP) { closeOverlay(); worldGo(q); }
+    if (e.key === "Enter" && matches.length && (clearMatch(matches[0], q) || !WORLD)) { const p = matches[0]; closeOverlay(); goPlace(p); }
+    else if (e.key === "Enter" && q && WORLD) { closeOverlay(); worldGo(q); }
     else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeOverlay(); }
   });
   $("mapclose").onclick = closeOverlay;
@@ -1709,7 +1766,7 @@ async function main() {
     g.fillStyle = "#ff4d4d"; g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.fill(); g.stroke();
     g.restore();
   }
-  if (APP) $("mapq").placeholder = "Search here or anywhere on Earth, then Enter";
+  if (WORLD) $("mapq").placeholder = "Search here or anywhere on Earth, then Enter";
   {                                             // opened by /go: stand where you asked to go
     const at = new URLSearchParams(location.search).get("at"), q = new URLSearchParams(location.search).get("q") || "";
     const ll = at && at.split(",").map(Number);
@@ -1901,20 +1958,28 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- playing together
-  // When the place2mc app served this page, it joins the room of this place (a WebSocket to the app): the others show
-  // as blocky figures with their names, Enter chats (a bubble over your head for them), and what anyone builds or
-  // opens appears for everyone. Their moves are shown 150 ms late, blended between the last two updates, so they glide
-  // instead of jumping ("entity interpolation", as Valve's games and Gambetta's articles describe it).
+  // The room of this place: on the public site, the online rooms (worker/index.js); opened from the place2mc app, the
+  // app's own rooms on your Wi-Fi; opened as a file, none. The others show as blocky figures with their names, Enter
+  // chats (a bubble over your head for them), what anyone builds or opens appears for everyone, notes stay where they
+  // were left, and there are races and tag. Their moves are shown 150 ms late, blended between the last two updates,
+  // so they glide ("entity interpolation", as Valve's games and Gambetta's articles describe it). Like the Stanford
+  // Simulator, moves go out 10 times a second when someone is near, less when not, and not at all when you are alone.
   const NET_DELAY = 150;
   const me = (() => { try { return JSON.parse(localStorage.getItem("place2mc-me")) || {}; } catch (e) { return {}; } })();
   if (typeof me.n !== "string" || !me.n.trim()) me.n = "Player " + (100 + Math.floor(Math.random() * 900));
   if (!/^#[0-9a-f]{6}$/i.test(me.c || ""))
     me.c = ["#d9483b", "#3a7bd5", "#3fa34d", "#e0a83a", "#8e5bd0", "#2bb3b1", "#e0679f"][Math.floor(Math.random() * 7)];
+  if (!/^[0-9a-f]{32}$/.test(me.k || ""))     // your key: which notes are yours and which times are yours, in this browser
+    me.k = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
   const saveMe = () => { try { localStorage.setItem("place2mc-me", JSON.stringify(me)); } catch (e) {} };
   saveMe();
   const others = new Map();                     // id -> { name, colour, buf: [{ t, v }], v, phase, el, label, bubble, until }
-  const ROOM = location.pathname + "|" + world.X + "x" + world.Z;
-  let sock = null, myId = null, retry = 1000, full = false, lastSent = null, lastSentAt = 0;
+  const notes = new Map();                      // id -> { id, at, x, n, mine, el }
+  const ROOMS = SITE ? (SITE.rooms || "").replace(/^http/, "ws").replace(/\/$/, "")
+              : APP ? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}` : "";
+  const ROOM = SITE ? "site:" + SITE.id : location.pathname + "|" + world.X + "x" + world.Z;
+  let sock = null, myId = null, retry = 1000, full = false, lastSent = null, lastSentAt = 0, sendNow = false;
+  let tag = null, lastCatch = 0;
   function netSend(obj) { if (sock && sock.readyState === 1 && myId !== null) sock.send(JSON.stringify(obj)); }
   function shareBlock(x, y, z, b) { if (myId !== null) netSend({ t: "b", e: [x, y, z, blockKey(b)] }); }
   function applyEdit(e) {
@@ -1922,6 +1987,7 @@ async function main() {
     const [x, y, z, key] = e, b = keyToBlock.get(key);
     if (b !== undefined && world.get(x, y, z) !== b && world.set(x, y, z, b)) changed(x, y, z);
   }
+  const nameOf = id => id === myId ? me.n : others.get(id)?.name || "someone";
   function addOther(id, name, colour) {
     if (others.has(id)) return;
     const el = document.createElement("div"), bubble = document.createElement("div"), label = document.createElement("div");
@@ -1934,15 +2000,37 @@ async function main() {
                      el, label, bubble, until: 0, seen: null });
   }
   function dropOther(id) { const o = others.get(id); if (o) { o.el.remove(); others.delete(id); } }
+  function addNote(n) {
+    if (!n || notes.has(n.id) || !Array.isArray(n.at)) return;
+    const el = document.createElement("div");
+    el.className = "note" + (n.mine ? " mine" : "");
+    el.textContent = `📌 ${n.x} — ${n.n}`;
+    el.style.display = "none";
+    $("tags").appendChild(el);
+    notes.set(n.id, { ...n, el });
+  }
+  function dropNote(id) { const n = notes.get(id); if (n) { n.el.remove(); notes.delete(id); } }
+  function showTag() {                          // the one who is it: a red tag over their head
+    for (const [id, o] of others) {
+      const it = tag && tag.it === id;
+      o.label.classList.toggle("it", !!it);
+      o.label.textContent = (it ? "IT · " : "") + o.name;
+    }
+  }
+  const time = ms => { const s = ms / 1000; return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`; };
   function onMessage(m) {
     if (m.t === "welcome") {
-      myId = m.id; lastSent = null;
+      myId = m.id; lastSent = null; sendNow = true;
       for (const [id, n, c] of m.players) addOther(id, n, c);
       for (const e of m.edits) applyEdit(e);
+      for (const n of m.notes || []) addNote(n);
+      tag = m.tag ? { it: m.tag.it, ends: performance.now() + m.tag.left } : null;
+      showTag();
       const names = m.players.map(p => p[1]);
       say(names.length ? `Playing together: ${names.join(", ")} ${names.length === 1 ? "is" : "are"} here. Enter to chat.`
                        : "Playing together: you are the first one here. Friends who open this place join you.");
-    } else if (m.t === "join") { addOther(m.id, m.n, m.c); say(`${m.n} joined`); }
+      if (notes.size) say(`${notes.size} note${notes.size > 1 ? "s" : ""} left here (📌). /note <words> to leave one.`);
+    } else if (m.t === "join") { addOther(m.id, m.n, m.c); sendNow = true; say(`${m.n} joined`); }
     else if (m.t === "bye") { dropOther(m.id); say(`${m.n} left`); }
     else if (m.t === "s") {
       const now = performance.now();
@@ -1963,39 +2051,72 @@ async function main() {
     } else if (m.t === "b") applyEdit(m.e);
     else if (m.t === "name") {
       const o = others.get(m.id);
-      if (o) { o.name = m.n; o.label.textContent = m.n; }
+      if (o) { o.name = m.n; showTag(); }
       say(m.id === myId ? `You are ${m.n} now.` : `${m.was} is now ${m.n}`);
-    } else if (m.t === "full") { full = true; say("This place is full (32 players). Try again later."); }
+    } else if (m.t === "note") { addNote(m.note); if (!m.note.mine) say(`${m.note.n} left a note: ${m.note.x}`); else say("Your note is up (📌)."); }
+    else if (m.t === "unnote") dropNote(m.id);
+    else if (m.t === "board") {
+      if (m.ms) say(m.rank === 1 && m.best === m.ms ? `New best to ${m.to}: you are first!` : `Your best to ${m.to}: ${time(m.best)} (number ${m.rank}).`);
+      say(m.top.length ? `Fastest to ${m.to}: ` + m.top.map(([n, ms], i) => `${i + 1}. ${n} ${time(ms)}`).join(" · ")
+                       : `No times to ${m.to} yet: /race ${m.to}`);
+    } else if (m.t === "tag") {
+      tag = { it: m.it, ends: performance.now() + m.left };
+      showTag();
+      say(`${m.by} started tag! ${m.it === myId ? "You are" : nameOf(m.it) + " is"} it. Catch someone to pass it on; ` +
+          `whoever is it least wins (${Math.round(m.left / 60000) || 1} min).`);
+    } else if (m.t === "tagged") {
+      if (!tag) return;
+      tag.it = m.it;
+      showTag();
+      say(m.by === null ? `${nameOf(m.it)} is it now.` : m.it === myId ? `${nameOf(m.by)} caught you: you are it!`
+          : m.by === myId ? `You caught ${nameOf(m.it)}!` : `${nameOf(m.by)} caught ${nameOf(m.it)}.`);
+    } else if (m.t === "tagend") {
+      tag = null;
+      showTag();
+      say("Tag is over: " + m.results.map(([n, ms], i) => `${i + 1}. ${n} (it for ${Math.round(ms / 1000)} s)`).join(" · "));
+    } else if (m.t === "full") { full = true; say(m.x || "This place is full. Try again later."); }
+    else if (m.t === "err" && m.x) say(m.x);
   }
   function connect() {
-    if (!APP || full) return;
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?room=${encodeURIComponent(ROOM)}`);
+    if (!ROOMS || full) return;
+    let ws;
+    try { ws = new WebSocket(`${ROOMS}/ws?room=${encodeURIComponent(ROOM)}`); } catch (e) { return; }
     sock = ws;
-    ws.onopen = () => { retry = 1000; ws.send(JSON.stringify({ t: "hi", n: me.n, c: me.c })); };
+    ws.onopen = () => { retry = 1000; ws.send(JSON.stringify({ t: "hi", n: me.n, c: me.c, k: me.k })); };
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (m && typeof m.t === "string") onMessage(m); };
     ws.onclose = () => {
       if (sock !== ws) return;
       if (myId !== null && others.size) say("Lost the others: trying again…");
-      sock = null; myId = null;
+      sock = null; myId = null; tag = null;
       for (const id of [...others.keys()]) dropOther(id);
-      setTimeout(connect, retry);
+      for (const id of [...notes.keys()]) dropNote(id);
+      if (!full) setTimeout(connect, retry);
       retry = Math.min(retry * 2, 15000);
     };
   }
   connect();
-  setInterval(() => {                           // where you are, 10 times a second while you move, else every 2 s
-    if (myId === null) return;
+  setInterval(() => {                           // where you are: as often as someone is close enough to see it
+    if (myId === null || !others.size) return;  // alone: nobody to tell (they ask when they come)
     const p = player, v = [p.x, p.y, p.z, p.yaw, p.pitch, (p.fly ? 1 : 0) | (p.sneak ? 2 : 0)].map(a => Math.round(a * 1000) / 1000);
-    const now = performance.now();
-    if (lastSent && now - lastSentAt < 2000 && v.every((a, i) => Math.abs(a - lastSent[i]) < 0.004)) return;
-    netSend({ t: "p", v }); lastSent = v; lastSentAt = now;
-  }, 100);
-  function chat(text) {
-    if (myId === null) {
-      say(APP ? "Not connected to the others right now: trying again…"
-              : "No one to talk to: open walk-throughs from the place2mc app to play together.");
-      return;
+    let near = Infinity;
+    for (const o of others.values()) near = Math.min(near, o.v ? Math.hypot(o.v[0] - p.x, o.v[2] - p.z) : 100);
+    const every = near < 90 ? 100 : near < 300 ? 200 : 1000, now = performance.now();
+    const moved = !lastSent || !v.every((a, i) => Math.abs(a - lastSent[i]) < 0.004);
+    if (!sendNow && (!moved || now - lastSentAt < every - 5)) return;
+    netSend({ t: "p", v }); lastSent = v; lastSentAt = now; sendNow = false;
+    // tag: whoever is it catches someone just by reaching them
+    if (tag && tag.it === myId && now - lastCatch > 1000) for (const [id, o] of others) {
+      if (o.v && Math.hypot(o.v[0] - p.x, o.v[1] - p.y, o.v[2] - p.z) < 1.5) { netSend({ t: "tagged", id }); lastCatch = now; break; }
     }
+  }, 100);
+  const connected = what => {
+    if (myId !== null) return true;
+    say(ROOMS ? "Not connected to the others right now: trying again…"
+              : `${what} need${what.endsWith("s") ? "" : "s"} the others: open this place from the place2mc site or app.`);
+    return false;
+  };
+  function chat(text) {
+    if (!connected("Chat")) return;
     text = text.slice(0, 200);
     netSend({ t: "say", x: text });
     say(`<${me.n}> ${text}`);
@@ -2009,6 +2130,62 @@ async function main() {
   function who() {
     const names = [...others.values()].map(o => o.name);
     say(myId === null ? `Only you (${me.n}).` : `Here: ${[me.n + " (you)", ...names].join(", ")}`);
+  }
+  const noteDist = n => Math.hypot(n.at[0] - player.x, n.at[1] - player.y - 1.2, n.at[2] - player.z);
+  function note(arg) {                          // /note <words>, /note (list), /note off (yours, nearest), /note report
+    const sorted = () => [...notes.values()].sort((a, b) => noteDist(a) - noteDist(b));
+    if (!arg) {
+      const list = sorted().slice(0, 6);
+      say(list.length ? "Notes near you: " + list.map(n => `"${n.x}" (${n.n}, ${Math.round(noteDist(n))} m)`).join(" · ")
+                      : "No notes here yet. /note <words> leaves one where you stand.");
+      return;
+    }
+    if (!connected("Notes")) return;
+    if (/^(off|remove|delete)$/i.test(arg)) {
+      const n = sorted().find(n => n.mine && noteDist(n) < 12);
+      if (n) netSend({ t: "unnote", id: n.id }); else say("None of your notes is near you.");
+      return;
+    }
+    if (/^report$/i.test(arg)) {
+      const n = sorted().find(n => !n.mine && noteDist(n) < 10);
+      if (n) netSend({ t: "report", id: n.id }); else say("Stand near the note you want to report.");
+      return;
+    }
+    netSend({ t: "note", x: arg.slice(0, 140), at: [player.x, player.y + 1.2, player.z] });
+  }
+  function startRace(arg) {                     // /race <place>: on foot, from here, the fastest ten are kept
+    if (!arg) { say("/race <a place here>: run there on foot; the fastest times are kept. /race stop, /board <place>."); return; }
+    if (/^stop$/i.test(arg)) { if (RACE.now) say(`Race to ${RACE.now.to} stopped.`); RACE.now = null; return; }
+    const found = findPlaces(arg), p = found[0];
+    if (!p) { say(`No place called "${arg}" here. Try /places.`); return; }
+    const dist = Math.hypot(p.x + 0.5 - player.x, p.z + 0.5 - player.z);
+    if (dist < 10) { say(`You are already at ${p.name}: start further away.`); return; }
+    if (player.fly || speedLevel) { say("Races are on foot at normal speed: land (F) and press - until the speed is ×1."); return; }
+    RACE.now = { to: p.name, x: p.x + 0.5, y: p.y, z: p.z + 0.5, dist, t0: performance.now() };
+    say(`Race to ${p.name}, ${Math.round(dist)} m away: go!`);
+  }
+  function board(arg) {
+    const p = arg && findPlaces(arg)[0];
+    if (!p) { say("/board <a place here>: the fastest times to it."); return; }
+    if (connected("Scores")) netSend({ t: "board", to: p.name });
+  }
+  function raceTick(now) {                      // every frame: still on foot? there yet?
+    if (!RACE.now) return "";
+    if (player.fly || speedLevel) { say(`Race to ${RACE.now.to} off: on foot at normal speed only.`); RACE.now = null; return ""; }
+    const ms = now - RACE.now.t0;
+    if (Math.hypot(RACE.now.x - player.x, RACE.now.z - player.z) < 3 && Math.abs(RACE.now.y - player.y) < 4) {
+      say(`You reached ${RACE.now.to} in ${time(ms)}!`);
+      if (myId !== null) netSend({ t: "race", to: RACE.now.to, ms: Math.round(ms), dist: Math.round(RACE.now.dist * 10) / 10 });
+      else say("Open this place from the place2mc site or app to keep your times.");
+      RACE.now = null;
+      return "";
+    }
+    return `\nRace to ${RACE.now.to}: ${time(ms)} · ${Math.round(Math.hypot(RACE.now.x - player.x, RACE.now.z - player.z))} m to go`;
+  }
+  function tagText(now) {
+    if (!tag) return "";
+    const left = Math.max(0, tag.ends - now) / 1000;
+    return `\nTag: ${tag.it === myId ? "YOU ARE IT! Catch someone" : nameOf(tag.it) + " is it"} · ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")} left`;
   }
   function stateAt(o, rt) {                     // where they were at time rt: between the two updates either side
     const b = o.buf;
@@ -2121,6 +2298,23 @@ async function main() {
       o.el.style.display = show ? "flex" : "none";
       if (o.until && now > o.until) { o.bubble.style.display = "none"; o.until = 0; }
     }
+    // notes: pinned where they were left, readable within 24 blocks, the nearest 30
+    const near = [...notes.values()].map(n => [Math.hypot(n.at[0] - eye[0], n.at[1] - eye[1], n.at[2] - eye[2]), n])
+      .sort((a, b) => a[0] - b[0]);
+    near.forEach(([d, n], i) => {
+      let show = false;
+      if (d < 24 && i < 30) {
+        const [x, y, z] = n.at;
+        const cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12], cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+        const cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+        if (cw > 0.1) {
+          show = true;
+          n.el.style.transform = `translate(${(cx / cw * 0.5 + 0.5) * W}px, ${(0.5 - cy / cw * 0.5) * H}px) translate(-50%, -100%)`;
+          n.el.style.opacity = String(Math.min(1, (24 - d) / 8));
+        }
+      }
+      n.el.style.display = show ? "block" : "none";
+    });
   }
   $("tChat").addEventListener("touchstart", e => { e.preventDefault(); openCommand(""); });
 
@@ -2330,7 +2524,7 @@ async function main() {
     gl.enable(gl.CULL_FACE);
     gl.depthMask(true);
     gl.bindVertexArray(null);
-    if (others.size) placeTags(mvp, eye, now);
+    if (others.size || notes.size) placeTags(mvp, eye, now);
     // the corner text, like the game's F3 screen but short
     frames++;
     if (now - fpsTime > 500) { fps = Math.round(frames * 1000 / (now - fpsTime)); frames = 0; fpsTime = now; }
@@ -2347,6 +2541,7 @@ async function main() {
     $("hud").textContent = `${info.name}${placeText}\nXYZ: ${(p.x - Math.floor(world.X / 2)).toFixed(1)} / ${(p.y + info.yMin).toFixed(1)} / ${(p.z - Math.floor(world.Z / 2)).toFixed(1)}\n` +
       `Facing: ${facing}${p.fly ? "   (flying)" : p.sprint ? "   (sprinting)" : ""}${autoJump ? "" : "   auto-jump off"}` +
       `${dragLook && !TOUCH ? "\nDrag with the mouse to look around" : ""}\nSpeed ×${SPEEDS[speedLevel]}   Render distance: ${renderDistance} chunks   ${fps} fps` +
+      raceTick(now) + tagText(now) +
       `\nTime: ${TIMES[timeIndex][0]} (${clock(L.hour)} sun time, the real sun for this place today)   ` +
       `Shaders: ${["off (plain Minecraft)", "sun", "sun and shadows"][shaderLevel]}` +
       `\nMusic: ${sound.spotify ? "Spotify (Esc to pause or change it)" : !sound.music ? "off (M)" : sound.own ? sound.ownName + " (M)" : "place2mc piano (M)"}`;
@@ -2360,7 +2555,8 @@ async function main() {
                     setTime: i => { timeIndex = i; shadowDirty = true; }, setShaders: i => { shaderLevel = i; shadowDirty = true; },
                     go: { GO, findPlaces, runCommand, openCommand, openMap, closeOverlay, teleport, groundAt, overlay: () => overlay,
                           toBlocks, landAt, APP, making: () => making },
-                    net: { others, me, room: ROOM, id: () => myId, chat, rename, figures: () => figCount, stateAt, feed: onMessage } };
+                    net: { others, me, room: ROOM, id: () => myId, chat, rename, figures: () => figCount, stateAt, feed: onMessage,
+                           notes, note, startRace, race: () => RACE.now, tag: () => tag, ROOMS, SITE } };
 }
 main().catch(e => { $("title").textContent = "Something went wrong"; setStatus(String(e && e.message || e)); console.error(e); });
 </script>

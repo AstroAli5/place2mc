@@ -3,3 +3,5 @@ __pycache__/
 tests/ldbcheck/target/
 tests/ldbcheck/Cargo.lock
 place2mc_preview.png
+node_modules/
+.wrangler/

@@ -1,0 +1,20 @@
+// The place2mc rooms on Cloudflare (free plan). Deployed by .github/workflows/site.yml, or by hand:
+//   cd worker && npx wrangler deploy
+// SITE_URL: the public site (its places.json says which places exist). ALLOWED_ORIGINS: the pages that may connect.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "place2mc",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "REQUESTS", "class_name": "Requests" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Requests"] }],
+  "vars": {
+    "SITE_URL": "https://astroali5.github.io/place2mc/",
+    "ALLOWED_ORIGINS": "https://astroali5.github.io"
+  }
+}

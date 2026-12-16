@@ -31,8 +31,10 @@ lib = Path(tempfile.mkdtemp(prefix="place2mc-together-"))
 (lib / "Home").mkdir()
 shutil.copy(walk, lib / "Home" / "Walk around Home.html")
 (lib / "Home" / "place.json").write_text(json.dumps({"name": "Home", "lat": 0, "lon": 0, "radius": 400, "made": 1}))
+import os
 app = subprocess.Popen([sys.executable, str(HERE / "place2mc_app.py"), "--no-browser", "--port", str(PORT),
-                        "--library", str(lib)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                        "--library", str(lib)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       env={**os.environ, "PLACE2MC_TAG_SECONDS": "8"})
 for _ in range(50):
     try:
         urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/info", timeout=2)
@@ -181,10 +183,70 @@ try:
         sam.wait_for_function(f"{W}.world.get({gx}, {gy} + 1, {gz}) === 0", timeout=5000)
         check(True, "and one Ali breaks goes for Sam too")
 
+        # a note: Ali leaves one where Ali stands; Sam is told and sees it pinned there
+        ali.evaluate(f"{W}.go.runCommand('/note Best spot for photos')")
+        sam.wait_for_function("window.__lines.some(l => l.includes('Ali left a note: Best spot for photos'))", timeout=5000)
+        check(True, "Ali leaves a note: Sam is told")
+        sam.wait_for_timeout(1500)
+        pins = sam.evaluate("[...document.querySelectorAll('#tags .note')].map(n => [n.textContent, n.style.display])")
+        check(any("Best spot for photos" in t and d == "block" for t, d in pins), f"and sees it pinned where Ali stood ({pins})")
+        sam.screenshot(path=str(out / "sam_sees_alis_note.png"))
+
         # someone who comes later sees what was built
         _, lee = player("Lee", "#3a7bd5")
         check(lee.evaluate(f"{W}.world.get({gx}, {gy}, {gz})") == glass, "Lee, who came later, sees Ali's block")
         check(len(lee.evaluate(f"[...{W}.net.others.values()].map(o => o.name)")) == 2, "and both others")
+        check(lee.evaluate(f"[...{W}.net.notes.values()].map(n => n.x)") == ["Best spot for photos"], "and Ali's note")
+        ali.evaluate(f"{W}.go.runCommand('/note off')")
+        sam.wait_for_function(f"{W}.net.notes.size === 0", timeout=5000)
+        check(True, "/note off: Ali takes the note down, for everyone")
+
+        # a race: Sam runs to the nearest named place at least 12 m away; the time goes on the board
+        target = sam.evaluate(f"""(() => {{ const w = {W}, p = w.player;
+            return w.go.GO.map(g => [Math.hypot(g.x + .5 - p.x, g.z + .5 - p.z), g]).filter(([d]) => d > 12 && d < 400)
+              .sort((a, b) => a[0] - b[0]).map(([d, g]) => [g.name, g.x, g.y, g.z, d])[0]; }})()""")
+        name, tx, ty, tz, dist = target
+        sam.evaluate(f"{W}.go.runCommand({json.dumps('/race ' + name)})")
+        check(sam.evaluate(f"{W}.net.race() && {W}.net.race().to") == name, f"/race {name}: the race is on ({dist:.0f} m)")
+        sam.evaluate(f"{W}.go.runCommand('/tp 0 100 0')")
+        check(sam.evaluate(f"{W}.net.race()") is None and any("no teleporting" in l for l in lines(sam)), "teleporting ends a race")
+        sam.evaluate(f"{W}.go.teleport({spot[0]}, {spot[1]}, {spot[2]}, 0)")
+        sam.evaluate(f"{W}.go.runCommand({json.dumps('/race ' + name)})")
+        sam.wait_for_timeout(int(dist / 4.3 * 1000) + 300)                   # as long as walking there takes
+        sam.evaluate(f"Object.assign({W}.player, {{ x: {tx} + 0.5, y: {ty}, z: {tz} + 0.5, vx: 0, vy: 0, vz: 0 }})")
+        try:
+            sam.wait_for_function("window.__lines.some(l => l.startsWith('Fastest to'))", timeout=8000)
+        except Exception:
+            print("DEBUG race:", sam.evaluate(f"[{W}.net.race(), {W}.player.x, {W}.player.y, {W}.player.z, {W}.player.fly]"),
+                  "target:", tx + .5, ty, tz + .5, "lines:", lines(sam)[-5:])
+            raise
+        fin = [l for l in lines(sam) if l.startswith("You reached") or l.startswith("Fastest to") or "first" in l]
+        check(any(l.startswith("You reached") for l in fin) and any("1. Sam" in l for l in fin), f"reaching it: the time is on the board ({fin[-1][:80]})")
+        sam.evaluate(f"{W}.go.teleport({spot[0]}, {spot[1]}, {spot[2]}, 0)")
+        sam.evaluate(f"{W}.go.runCommand({json.dumps('/race ' + name)})")
+        sam.evaluate(f"Object.assign({W}.player, {{ x: {tx} + 0.5, y: {ty}, z: {tz} + 0.5 }})")
+        sam.wait_for_function("window.__lines.some(l => l.includes('faster than anyone'))", timeout=8000)
+        check(True, "getting there impossibly fast is not counted")
+
+        # tag: the one who is it catches someone by reaching them; after the round, the results
+        for p, dx in ((ali, 0), (sam, 1), (lee, 30)):
+            p.evaluate(f"{W}.go.teleport({spot[0]} + {dx}, {spot[1]}, {spot[2]}, 0)")
+        ali.wait_for_timeout(600)
+        ali.evaluate(f"{W}.go.runCommand('/tag')")
+        sam.wait_for_function("window.__lines.some(l => l.includes('started tag'))", timeout=5000)
+        it = sam.evaluate(f"{W}.net.tag().it")
+        check(True, f"/tag: a round starts for everyone (it: {it})")
+        hud = sam.evaluate("document.getElementById('hud') ? document.getElementById('hud').innerText : document.body.innerText")
+        check("Tag:" in hud, "the time left shows on screen")
+        if it == lee.evaluate(f"{W}.net.id()"):                             # Lee is far: bring Lee to the others
+            lee.evaluate(f"{W}.go.teleport({spot[0]} + 1, {spot[1]}, {spot[2]} + 1, 0)")
+        for p in (ali, sam, lee):
+            p.evaluate(f"{W}.player.x += 0.01")                             # a small move: everyone says where they are
+        ali.wait_for_function("window.__lines.some(l => l.includes('caught'))", timeout=12000)
+        check(True, "it reaches someone: caught, and they are it")
+        ali.wait_for_function("window.__lines.some(l => l.startsWith('Tag is over'))", timeout=15000)
+        res = [l for l in lines(ali) if l.startswith("Tag is over")][-1]
+        check(res.count("it for") == 3, f"the round ends with everyone's time ({res[:90]})")
 
         # a new name, and leaving
         sam.evaluate(f"{W}.go.runCommand('/name Samir')")

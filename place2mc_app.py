@@ -265,6 +265,8 @@ class Peer:
         self.lock = threading.Lock()
         self.id, self.name, self.colour, self.state = None, "Player", COLOURS[0], None
         self.second, self.count, self.strikes = 0, 0, 0
+        self.kh, self.ip, self.why = None, handler.client_address[0], None
+        self.edit_second, self.edits = 0, 0
 
     def send_raw(self, data):
         try:
@@ -288,6 +290,7 @@ class Peer:
                 more = self.rfile.read(2 if n == 126 else 8)
                 n = struct.unpack(">H" if n == 126 else ">Q", more)[0] if len(more) in (2, 8) else MAX_MESSAGE + 1
             if n + len(parts) > MAX_MESSAGE:
+                self.why = 1009                                # too big
                 return None
             mask, body = self.rfile.read(4), self.rfile.read(n)
             if len(mask) < 4 or len(body) < n:
@@ -312,6 +315,18 @@ class Peer:
                     return parts.decode("utf-8", "replace")
                 parts, kind = b"", None                        # binary: not used, skip it
 
+    def close(self, code):
+        """Say why, then wait (2 s at most) for the page to say goodbye too: closing with its messages still unread
+        would reset the connection and lose the reason (RFC 6455, 7.1.1)."""
+        self.send_raw(ws_frame(8, struct.pack(">H", code)))
+        try:
+            self.sock.settimeout(2)
+            end = time.time() + 2
+            while time.time() < end and self.sock.recv(65536):
+                pass
+        except OSError:
+            pass
+
     def too_fast(self):
         now = int(time.time())
         if now != self.second:
@@ -323,11 +338,52 @@ class Peer:
         return False
 
 
+NOTE_LEN, NOTES_PER_DAY, MAX_NOTES, HIDE_AT = 140, 10, 300, 3
+TAG_SECONDS = float(os.environ.get("PLACE2MC_TAG_SECONDS", "180"))      # shorter in tests
+TAG_REACH, TAG_COOLDOWN, SPRINT, EDITS_PER_SECOND = 3, 3, 5.7, 5
+# words nobody should see: names and notes with them are refused, chat has them masked (the same list online)
+RUDE = re.compile("|".join([r"n+[i1!|]+gg+(?:a|ah|er|uh|az|ers?)", r"f+[a@]+gg?(?:ot|it|s)?\b", r"k+[i1]+k+e+s?\b",
+                            r"ch+[i1]+n+k+s?\b", r"sp+[i1]+c+s?\b", r"tr+[a@]+nn+(?:y|ies)\b", r"r+e+t+[a@]+r+d+s?\b",
+                            r"w+e+t+b+[a@]+c+k+", r"\bh+e+i+l+\s+h+i+t+l+e+r", r"\bnazis?\b", r"\bkkk\b", r"\b1488\b",
+                            r"\bkys\b", r"kill\s+yo(?:u|ur)\s*sel(?:f|ves)"]), re.I)
+
+
+def rude(text):
+    return bool(RUDE.search(text) or RUDE.search(re.sub(r"[\s._-]+", "", text)))
+
+
+def mask(text):
+    return " ".join("*" * len(w) if rude(w) else w for w in text.split(" ")) if rude(text) else text
+
+
 class Rooms:
+    """The rooms of the places on this computer. Moves are passed straight on, like the online rooms; notes and race
+    times are kept with your places (a file per room), building while the app runs."""
+
     def __init__(self):
         self.lock = threading.Lock()
-        self.rooms, self.edits, self.moved, self.next_id = {}, {}, set(), 1
-        threading.Thread(target=self.tick, daemon=True).start()
+        self.rooms, self.edits, self.tags, self.next_id = {}, {}, {}, 1
+
+    def players(self, key):
+        with self.lock:
+            return list(self.rooms.get(key, {}).values())
+
+    def kept(self, key):                                       # notes and race times, from the room's file
+        path = LIBRARY / "rooms" / (hashlib.sha1(key.encode()).hexdigest()[:20] + ".json")
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        data.setdefault("notes", []); data.setdefault("times", {}); data.setdefault("counts", {}); data.setdefault("next", 1)
+        return path, data
+
+    def keep(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def shown_notes(self, data, kh):
+        return [{"id": n["id"], "at": n["at"], "x": n["x"], "n": n["n"], "mine": bool(kh) and n["kh"] == kh}
+                for n in data["notes"] if len(n["reports"]) < HIDE_AT]
 
     def join(self, key, peer):
         with self.lock:
@@ -338,25 +394,42 @@ class Rooms:
             room[peer.id] = peer
             others = [[p.id, p.name, p.colour] for p in room.values() if p is not peer]
             edits = list(self.edits.get(key, ()))
-        peer.send({"t": "welcome", "id": peer.id, "players": others, "edits": edits})
+            _, data = self.kept(key)
+            g = self.tags.get(key)
+        tag = {"it": g["it"], "left": max(0, int((g["ends"] - time.time()) * 1000))} if g else None
+        peer.send({"t": "welcome", "id": peer.id, "players": others, "edits": edits,
+                   "notes": self.shown_notes(data, peer.kh), "tag": tag})
         self.tell(key, {"t": "join", "id": peer.id, "n": peer.name, "c": peer.colour}, but=peer)
         return True
 
     def leave(self, key, peer):
+        passed, end = None, False
         with self.lock:
             room = self.rooms.get(key, {})
             if room.pop(peer.id, None) is None:
                 return
             if not room:
                 self.rooms.pop(key, None)                      # the building stays (self.edits) while the app runs
+            g, rest = self.tags.get(key), [p.id for p in room.values()]
+            if g:
+                g["names"][peer.id] = peer.name
+                if len(rest) < 2:                              # tag needs two: the round ends
+                    end = True
+                elif g["it"] == peer.id:                       # "it" left: someone else is it
+                    g["time"][peer.id] = g["time"].get(peer.id, 0) + time.time() - g["since"]
+                    g["it"], g["since"] = rest[int.from_bytes(os.urandom(2), "big") % len(rest)], time.time()
+                    passed = g["it"]
         self.tell(key, {"t": "bye", "id": peer.id, "n": peer.name})
+        if passed is not None:
+            self.tell(key, {"t": "tagged", "by": None, "it": passed})
+        if end:
+            self.tag_end(key)
 
     def tell(self, key, obj, but=None):
         data = ws_frame(1, json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-        with self.lock:
-            peers = [p for p in self.rooms.get(key, {}).values() if p is not but]
-        for p in peers:
-            p.send_raw(data)
+        for p in self.players(key):
+            if p is not but:
+                p.send_raw(data)
 
     def edit(self, key, change, peer):
         with self.lock:
@@ -365,17 +438,121 @@ class Rooms:
                 edits.append(change)
         self.tell(key, {"t": "b", "id": peer.id, "e": change}, but=peer)
 
-    def tick(self):                                            # 10 times a second: where everyone is, to everyone
-        while True:
-            time.sleep(0.1)
-            with self.lock:
-                work = [list(self.rooms.get(k, {}).values()) for k in self.moved]
-                self.moved.clear()
-            for peers in work:
-                data = ws_frame(1, json.dumps({"t": "s", "p": [[p.id] + p.state for p in peers if p.state]},
-                                              separators=(",", ":")).encode())
-                for p in peers:
-                    p.send_raw(data)
+    def count(self, data, what, who, most):                   # one more today; False if that is over the limit
+        day, k = time.strftime("%Y-%m-%d"), f"{what}|{who}"
+        data["counts"] = {c: n for c, n in data["counts"].items() if c.endswith(day)}
+        n = data["counts"].get(f"{k}|{day}", 0)
+        if n >= most:
+            return False
+        data["counts"][f"{k}|{day}"] = n + 1
+        return True
+
+    def note(self, key, peer, text, at):
+        with self.lock:
+            path, data = self.kept(key)
+            if not self.count(data, "note", peer.kh or peer.ip, NOTES_PER_DAY):
+                return peer.send({"t": "err", "x": f"{NOTES_PER_DAY} notes a day here, at most."})
+            n = {"id": data["next"], "at": [round(v, 1) for v in at], "x": text, "n": peer.name, "kh": peer.kh,
+                 "at_time": time.time(), "reports": []}
+            data["next"] += 1
+            data["notes"] = (data["notes"] + [n])[-MAX_NOTES:]
+            self.keep(path, data)
+        for p in self.players(key):
+            p.send({"t": "note", "note": {"id": n["id"], "at": n["at"], "x": text, "n": peer.name,
+                                          "mine": bool(peer.kh) and p.kh == peer.kh}})
+
+    def unnote(self, key, peer, nid):
+        with self.lock:
+            path, data = self.kept(key)
+            keep = [n for n in data["notes"] if not (n["id"] == nid and peer.kh and n["kh"] == peer.kh)]
+            gone = len(keep) < len(data["notes"])
+            data["notes"] = keep
+            if gone:
+                self.keep(path, data)
+        if gone:
+            self.tell(key, {"t": "unnote", "id": nid})
+
+    def report(self, key, peer, nid):
+        with self.lock:
+            path, data = self.kept(key)
+            n = next((n for n in data["notes"] if n["id"] == nid), None)
+            if not n:
+                return
+            if (peer.kh or peer.ip) not in n["reports"]:
+                n["reports"].append(peer.kh or peer.ip)
+            self.keep(path, data)
+            hidden = len(n["reports"]) >= HIDE_AT
+        if hidden:
+            self.tell(key, {"t": "unnote", "id": nid})
+        peer.send({"t": "err", "x": "Thanks: the note was reported."})
+
+    def board(self, data, dest):
+        return [[n, ms] for n, ms, _ in sorted(data["times"].get(dest, {}).values(), key=lambda t: (t[1], t[2]))[:10]]
+
+    def race(self, key, peer, dest, ms, dist):
+        if ms < dist / SPRINT * 1000:
+            return peer.send({"t": "err", "x": "That was faster than anyone can run: not counted."})
+        with self.lock:
+            path, data = self.kept(key)
+            times = data["times"].setdefault(dest, {})
+            if peer.kh not in times or ms < times[peer.kh][1]:
+                times[peer.kh] = [peer.name, ms, time.time()]
+            self.keep(path, data)
+            best = times[peer.kh][1]
+            rank = 1 + sum(1 for t in times.values() if t[1] < best)
+            top = self.board(data, dest)
+        peer.send({"t": "board", "to": dest, "top": top, "rank": rank, "best": best, "ms": ms})
+
+    def show_board(self, key, peer, dest):
+        with self.lock:
+            _, data = self.kept(key)
+            top = self.board(data, dest)
+        peer.send({"t": "board", "to": dest, "top": top})
+
+    # tag: one player is "it" and passes it on by catching someone; after the round, who was "it" least wins
+    def tag_start(self, key, peer):
+        with self.lock:
+            ids = [p.id for p in self.rooms.get(key, {}).values()]
+            if key in self.tags:
+                return
+            if len(ids) < 2:
+                ids = None
+            else:
+                it = ids[int.from_bytes(os.urandom(2), "big") % len(ids)]
+                g = self.tags[key] = {"it": it, "since": time.time(), "ends": time.time() + TAG_SECONDS, "time": {}, "names": {}}
+                g["timer"] = threading.Timer(TAG_SECONDS, self.tag_end, (key,))
+                g["timer"].daemon = True
+                g["timer"].start()
+        if ids is None:
+            return self.tell(key, {"t": "err", "x": "Tag needs two players or more."})
+        self.tell(key, {"t": "tag", "it": it, "left": int(TAG_SECONDS * 1000), "by": peer.name})
+
+    def tagged(self, key, peer, target):
+        with self.lock:
+            g = self.tags.get(key)
+            room = self.rooms.get(key, {})
+            t = room.get(target)
+            if (not g or g["it"] != peer.id or time.time() - g["since"] < TAG_COOLDOWN or not t or not t.state
+                    or not peer.state or math.dist(t.state[:3], peer.state[:3]) > TAG_REACH):
+                return
+            g["time"][peer.id] = g["time"].get(peer.id, 0) + time.time() - g["since"]
+            g["names"][peer.id] = peer.name
+            g["it"], g["since"] = target, time.time()
+        self.tell(key, {"t": "tagged", "by": peer.id, "it": target})
+
+    def tag_end(self, key):
+        with self.lock:
+            g = self.tags.pop(key, None)
+            if not g:
+                return
+            g["timer"].cancel()
+            g["time"][g["it"]] = g["time"].get(g["it"], 0) + time.time() - g["since"]
+            here = {p.id: p.name for p in self.rooms.get(key, {}).values()}
+            for pid in here:
+                g["time"].setdefault(pid, 0)
+            results = sorted(([here.get(pid) or g["names"].get(pid, "someone"), round(sec * 1000)]
+                              for pid, sec in g["time"].items()), key=lambda r: r[1])
+        self.tell(key, {"t": "tagend", "results": results})
 
 
 ROOMS = Rooms()
@@ -437,6 +614,7 @@ class Handler(BaseHTTPRequestHandler):
             while True:
                 text = peer.receive()
                 if text is None or peer.strikes > 200:
+                    peer.why = peer.why or (1008 if peer.strikes > 200 else None)
                     break
                 if peer.too_fast():
                     continue
@@ -446,40 +624,73 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 t = m.get("t") if isinstance(m, dict) else None
                 if t == "hi" and not joined:
-                    peer.name = clean(m.get("n"), 24) or "Player"
+                    name = clean(m.get("n"), 24)
+                    peer.name = name if name and not rude(name) else "Player"
                     c = m.get("c")
                     peer.colour = c if isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) else COLOURS[0]
+                    k = m.get("k")
+                    if isinstance(k, str) and re.fullmatch(r"[0-9a-f]{16,64}", k):
+                        peer.kh = hashlib.sha256(("key:" + k).encode()).hexdigest()[:16]
                     if not ROOMS.join(key, peer):
-                        peer.send({"t": "full"})
+                        peer.send({"t": "full", "x": f"This place is full ({MAX_IN_ROOM} players). Try again later."})
+                        peer.why = 4001
                         break
                     joined = True
                 elif not joined:
                     continue
-                elif t == "p":                                 # x, y, z, yaw, pitch, flags
+                elif t == "p":                                 # x, y, z, yaw, pitch, flags: straight on to the others
                     v = m.get("v")
                     if (isinstance(v, list) and len(v) == 6 and all(isinstance(a, (int, float)) and not isinstance(a, bool)
                                                                     and math.isfinite(a) and abs(a) < 1e6 for a in v)):
                         peer.state = [round(a, 3) for a in v]
-                        with ROOMS.lock:
-                            ROOMS.moved.add(key)
+                        ROOMS.tell(key, {"t": "s", "p": [[peer.id] + peer.state]}, but=peer)
                 elif t == "say":
-                    words = clean(m.get("x"), 200)
+                    words = mask(clean(m.get("x"), 200))
                     if words:
                         ROOMS.tell(key, {"t": "say", "id": peer.id, "n": peer.name, "x": words}, but=peer)
                 elif t == "b":                                 # x, y, z, block (name and state)
                     e = m.get("e")
-                    if (isinstance(e, list) and len(e) == 4 and all(isinstance(a, int) and not isinstance(a, bool)
-                                                                    and 0 <= a < 100000 for a in e[:3])
+                    now = int(time.time())
+                    if now != peer.edit_second:
+                        peer.edit_second, peer.edits = now, 0
+                    peer.edits += 1
+                    if (peer.edits <= EDITS_PER_SECOND and isinstance(e, list) and len(e) == 4
+                            and all(isinstance(a, int) and not isinstance(a, bool) and 0 <= a < 100000 for a in e[:3])
                             and isinstance(e[3], str) and len(e[3]) <= 300):
                         ROOMS.edit(key, e, peer)
                 elif t == "name":
                     name = clean(m.get("n"), 24)
-                    if name:
+                    if not name or rude(name):
+                        peer.send({"t": "err", "x": "Pick another name."})
+                    else:
                         old, peer.name = peer.name, name
                         ROOMS.tell(key, {"t": "name", "id": peer.id, "n": name, "was": old})
+                elif t == "note":
+                    text, at = clean(m.get("x"), NOTE_LEN), m.get("at")
+                    if (text and isinstance(at, list) and len(at) == 3
+                            and all(isinstance(a, (int, float)) and not isinstance(a, bool) and math.isfinite(a) for a in at)):
+                        if rude(text):
+                            peer.send({"t": "err", "x": "That note was not posted."})
+                        else:
+                            ROOMS.note(key, peer, text, at)
+                elif t in ("unnote", "report") and isinstance(m.get("id"), int):
+                    (ROOMS.unnote if t == "unnote" else ROOMS.report)(key, peer, m["id"])
+                elif t == "race":
+                    dest, ms, dist = clean(m.get("to"), 80), m.get("ms"), m.get("dist")
+                    if (dest and peer.kh and isinstance(ms, int) and 0 < ms < 3600000
+                            and isinstance(dist, (int, float)) and math.isfinite(dist) and dist >= 10):
+                        ROOMS.race(key, peer, dest, ms, dist)
+                elif t == "board":
+                    ROOMS.show_board(key, peer, clean(m.get("to"), 80))
+                elif t == "tag":
+                    ROOMS.tag_start(key, peer)
+                elif t == "tagged" and isinstance(m.get("id"), int):
+                    ROOMS.tagged(key, peer, m["id"])
         finally:
-            if joined:
+            if joined:                                         # the others first: the goodbye below can take 2 s
                 ROOMS.leave(key, peer)
+            if peer.why:                                       # say why, as the online rooms do
+                peer.close(peer.why)
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
