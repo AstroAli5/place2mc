@@ -55,8 +55,12 @@ kelp under water.
 **The walk-through** (any browser, computer or phone): moves exactly like the game (measured), creative mode to
 break and place blocks, the real sun with shadows, day and night and "now", water with reflections, swimming,
 smooth lighting, readable street signs, touch controls on phones. `/go` to any building, street or park, or through
-the app to any place on Earth; a map of the whole place (Tab) and a corner map; play together with friends on
-the same Wi-Fi: see each other, chat, build together.
+the app to any place on Earth; a map of the whole place (Tab) and a corner map; play together, on the same Wi-Fi
+or online: see each other, chat, build together, leave notes, race, play tag.
+
+**Online**: a public site with a globe of places: click one to walk it with whoever else is there, or press **+** to
+ask for any place on Earth. It publishes itself from this repository with GitHub Pages, and its rooms run on
+Cloudflare's free plan ([your own public site](#your-own-public-site)).
 
 **Sound and music**: footsteps for each kind of ground, birds, crickets, waves, wind, original piano music, your own
 songs from a file or from Spotify.
@@ -107,6 +111,9 @@ Press **/** and type, like the game's chat:
 | `/places`, `/places hall` | the names on this map |
 | `/name Ali` | your name for the others (kept in this browser) |
 | `/who` | who is here with you |
+| `/note Best view!`, `/note` | leave a note where you stand, for everyone who comes later; or list the notes near you (`/note off` takes yours away, `/note report` reports a bad one) |
+| `/race Old Main`, `/board Old Main` | race there on foot from where you stand; the fastest ten are kept |
+| `/tag` | a round of tag: whoever is it catches someone by reaching them; who was it least wins |
 
 **Tab** opens the map of the whole place from above: search it, drag it, zoom with the wheel, click a name or any
 spot to go there. A corner map shows where you are while you walk.
@@ -205,6 +212,46 @@ phone or computer, pick one of your places, and are in it with you.
   for private networks.
 
 Without `--share`, two tabs or browsers on the same computer can still meet each other in a place.
+
+Notes, races and tag work here too: notes and race times are kept with your places.
+
+## Online: a globe of places, for anyone
+
+The site this repository publishes ([app/globe.html](app/globe.html), written by [make_site.py](make_site.py)) is a
+globe with every place on it. Click a gold point to walk the place in your browser with whoever else is there: the
+same figures, chat, building, notes, races and tag as on the Wi-Fi, through online rooms
+([worker/index.js](worker/index.js)). Inside a place, `/go` goes to the site's other places by name or by latitude
+and longitude.
+
+Press **+** on the globe, or `/go` a place that is not there yet, to ask for any place on Earth. Every 3 hours the
+site's builder (GitHub Actions) makes the places people asked for, a few at a time, and they appear in gold.
+
+What keeps it free and friendly:
+
+- The rooms are a Cloudflare Worker with one Durable Object per place, made for the free plan: a room sleeps
+  between messages, moves are passed straight on, and moves go out 10 times a second only when someone is near
+  (none when you are alone), as the Stanford Simulator does.
+- Building online lasts a day, 5 blocks a second per player and 5,000 a day per place. Notes stay until their
+  writer takes them away or three people report them (10 a day per player). Names and notes with slurs are refused,
+  chat has them masked. At most 32 players a place and 3 from one network; floods are cut off.
+- At most 25 new places a day, 3 from one network; places next to ones that exist or wait are joined to them.
+
+### Your own public site
+
+1. Fork this repository on GitHub.
+2. **Settings > Pages > Source: GitHub Actions**.
+3. For the online rooms (optional, free): make a [Cloudflare](https://dash.cloudflare.com/sign-up) account; in
+   **My Profile > API Tokens**, create a token from the **Edit Cloudflare Workers** template; copy your **Account
+   ID** from the Workers page. In the fork, **Settings > Secrets and variables > Actions**, add the secrets
+   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+4. **Actions > Site > Run workflow**. The first run makes the first places (in
+   [.github/workflows/site.yml](.github/workflows/site.yml), step "The first places": change them to yours) and
+   publishes the site at `https://<you>.github.io/<repository>/`. The places are kept in the `places` branch.
+
+Without step 3 the site still works: walking, building and `/go` between its places, alone.
+
+The [place2mc skill](skill/place2mc/SKILL.md) teaches an AI assistant (Claude) to do all of this: make any place,
+check it, and set up a site.
 
 ## Real details from the map
 
@@ -357,6 +404,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.3** | Online, for anyone: a public site with a globe of places (click to walk, + to ask for any place on Earth, made every 3 hours by GitHub Actions), online rooms on Cloudflare's free plan; notes left at places (`/note`), races with a top-10 board (`/race`, `/board`), tag (`/tag`), the same on the Wi-Fi; a skill to make your own |
 | **2.2** | Play together: friends on the same Wi-Fi join you in any of your places (`--share`, or the play-together files); everyone sees everyone as a figure with a name, moves glide, Enter chats (bubbles over heads), building and doors are shared and kept for whoever comes later; `/name`, `/who`; friends can walk, chat, build and `/go` to your places, only your computer can make new ones |
 | **2.1** | Go anywhere, like WorldCraft: `/go` to any building, street or park (out of its main door, facing it), or through the app to any place on Earth, made in about half a minute and kept in **Your places** (gold on the app's map); `/tp`, `/places`; a map of the whole place (Tab) to search and click, and a corner map; **Walk around it** in the app; fixes: you could not step from a doorway onto a carpet, and Esc on the map paused the game |
 | **2.0** | Every kind of building has its own inside: wooden floors, cream walls, blue corridor carpet and a rug in every room in residence halls; white ceilings with light panels and carpet in offices; tiled floors in classroom buildings; green carpet in libraries; a red carpet up the aisle of chapels and theatres; open-plan desks, lab benches or lounges in the middle of big buildings; a light on every floor (top floors were dark); rooms lit in warm white, so they keep their colours (before and after: [F&M](docs/fandm-insides-before-after.jpg), [more](docs/insides-before-after.jpg)); the F&M example rebuilt |
@@ -403,14 +451,20 @@ the map and the corner map; `tests/app_go.py` runs the app and goes to a new pla
 and cancels one, all in a browser; `tests/walk_doors.py` really walks through a door. `tests/room_check.py` talks to
 the rooms with a small WebSocket client of its own (handshake, positions, chat, building, late joiners, leaving, and
 the limits); `tests/walk_together.py` puts three players in one place in a browser and checks that they see each
-other, that moves glide, and that chat and building are shared; `tests/share_check.py` checks what a friend on the
-Wi-Fi can and cannot do.
+other, that moves glide, and that chat, building, notes, races and tag work; `tests/share_check.py` checks what a
+friend on the Wi-Fi can and cannot do. `tests/worker_check.mjs` runs the online rooms in Cloudflare's own runtime
+(wrangler dev) and checks every message and limit, then the same against the app's rooms; `tests/site_check.py`
+makes places with `make_site.py`, serves the site the way GitHub Pages does, and walks it in a browser: the globe,
+a note still there after everyone left, `/go` between places, asking for new ones, and the builder making them.
 
-Not checked yet: opening the worlds in the real game (the computer this was built on has no Minecraft),
-two real computers or phones playing together over a real Wi-Fi (the tests ran the players in one computer),
-live map, place-name and elevation downloads (it had no access to those servers; tests used saved map files and test
-elevation tiles), the game's own textures for the pictures, Spotify actually playing, and how the walk-through
-feels on a real phone or with a real mouse.
+Live downloads were checked on GitHub's own computers: the site's first run made Times Square, Tahrir Square,
+Shibuya Crossing, Piazza San Marco and Monaco from the live map, buildings and heights (8 minutes for all five).
+
+Not checked yet: opening the worlds in the real game (the computer this was built on has no Minecraft), two real
+computers or phones playing together (the tests ran every player on one computer), the online rooms on Cloudflare
+itself (they were run in Cloudflare's own runtime, locally), place-name search against the live Nominatim, the
+game's own textures for the pictures, Spotify actually playing, and how the walk-through feels on a real phone or
+with a real mouse.
 
 ## Credits
 
@@ -432,6 +486,10 @@ feels on a real phone or with a real mouse.
 - Block lists for the tests: [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data).
 - The game's movement numbers: the Minecraft Wiki (Player, Transportation); Bedrock's sign format: PocketMine-MP.
 - Code map: [graphify](https://github.com/Graphify-Labs/graphify) (Apache-2.0).
+- The globe: [globe.gl](https://github.com/vasturiano/globe.gl) by Vasco Asturiano (MIT), with the NASA Blue Marble
+  Earth from [three-globe](https://github.com/vasturiano/three-globe); place search on the globe:
+  [Nominatim](https://nominatim.org) ([usage policy](https://operations.osmfoundation.org/policies/nominatim/)).
+- Online rooms: [Cloudflare Workers and Durable Objects](https://developers.cloudflare.com/durable-objects/).
 - Going anywhere with `/go` and playing together were inspired by [WorldCraft](https://worldcraft.gg) and the
   [Stanford Simulator](https://stanfordsimulator.com) by Matthew Yu; no code from either is used.
 - No Minecraft files are included or copied. Not an official Minecraft product; not approved by or associated
