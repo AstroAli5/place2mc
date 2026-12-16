@@ -126,10 +126,12 @@
     <tr><td>J</td><td>auto-jump on / off (on)</td></tr>
     <tr><td>/</td><td>command: /go &lt;a building, street or park&gt; takes you there (Tab completes), /go &lt;lat&gt;, &lt;lon&gt;, /tp &lt;x y z&gt;, /places</td></tr>
     <tr><td>Tab</td><td>map: search, then click a name or any spot to go there</td></tr>
+    <tr><td>Enter</td><td>chat with the others here</td></tr>
     <tr><td>R</td><td>back to the start</td></tr>
     <tr><td>Esc</td><td>pause</td></tr>
   </table>
   <button id="go" disabled>Loading…</button>
+  <a id="globeLink" hidden style="display:block;margin-top:10px;color:#ffcf5a">🌍 All places on the globe</a>
   <button id="undo" class="small" hidden>Undo my building</button>
   <div><button id="own" class="small">♪ Play your own music</button>
        <button id="spotifyBtn" class="small">Spotify</button><input id="ownFile" type="file" accept="audio/*" hidden></div>
@@ -1767,6 +1769,7 @@ async function main() {
     g.restore();
   }
   if (WORLD) $("mapq").placeholder = "Search here or anywhere on Earth, then Enter";
+  if (SITE) { $("globeLink").href = new URL(SITE.site, location.href).href; $("globeLink").hidden = false; }
   {                                             // opened by /go: stand where you asked to go
     const at = new URLSearchParams(location.search).get("at"), q = new URLSearchParams(location.search).get("q") || "";
     const ll = at && at.split(",").map(Number);

@@ -1,0 +1,140 @@
+# The public place2mc site: https://<you>.github.io/<this repository>/
+#
+# On every push to main, every 3 hours, and when started by hand (Actions > Site > Run workflow):
+#   1. the online rooms (worker/) go to Cloudflare, if the two secrets below are set (without them the site still
+#      works: walking, building and /go between its places, alone)
+#   2. the first places are made if there are none yet
+#   3. the places people asked for with + on the globe are made, a few at a time
+#   4. the places are kept in the "places" branch, so main stays small
+#   5. the site is written (make_site.py) and published with GitHub Pages
+#
+# Setup, once (see README, "Your own public site"): Settings > Pages > Source: GitHub Actions. For the online rooms,
+# a free Cloudflare account, and in Settings > Secrets and variables > Actions two secrets: CLOUDFLARE_API_TOKEN (a
+# token from the "Edit Cloudflare Workers" template) and CLOUDFLARE_ACCOUNT_ID.
+name: Site
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write          # the places branch
+  pages: write             # publish the site
+  id-token: write          # (GitHub Pages checks where the site comes from)
+  actions: write           # keep this schedule from being switched off after 60 quiet days
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      pages: ${{ steps.pages.outputs.on }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: What place2mc needs
+        run: python -m pip install --quiet numpy pillow
+
+      - name: The places so far (the places branch)
+        run: |
+          git config user.name "place2mc site"
+          git config user.email "place2mc-site@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin places >/dev/null; then
+            git fetch --depth 1 origin places
+            git worktree add places-data FETCH_HEAD
+            git -C places-data switch -c places
+          else
+            git worktree add --detach places-data
+            git -C places-data checkout --orphan places
+            git -C places-data rm -rf --quiet .
+          fi
+          mkdir -p places-data/places
+
+      - name: The online rooms (Cloudflare)
+        id: rooms
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          ORIGIN: https://${{ github.repository_owner }}.github.io
+        run: |
+          url="${{ vars.ROOMS_URL }}"
+          [ -z "$url" ] && [ -f places-data/rooms.txt ] && url=$(cat places-data/rooms.txt)
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && { [ "${{ github.event_name }}" != "schedule" ] || [ -z "$url" ]; }; then
+            cd worker
+            npm ci --silent
+            npx wrangler deploy --var "SITE_URL:${SITE_URL,,}" --var "ALLOWED_ORIGINS:${ORIGIN,,}" | tee ../deploy.log
+            cd ..
+            found=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+            [ -n "$found" ] && url="$found" && echo "$url" > places-data/rooms.txt
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Online rooms: ${url:-none (add the Cloudflare secrets to have them)}"
+
+      - name: The first places
+        run: |
+          if ! ls places-data/places/*/place.json >/dev/null 2>&1; then
+            python make_site.py add places-data/places "Times Square" 40.7580,-73.9855 || true
+            python make_site.py add places-data/places "Tahrir Square" 30.0444,31.2357 || true
+            python make_site.py add places-data/places "Shibuya Crossing" 35.6595,139.7005 || true
+            python make_site.py add places-data/places "Piazza San Marco" 45.4341,12.3388 || true
+            python make_site.py add places-data/places "Monaco" 43.7384,7.4246 || true
+          fi
+
+      - name: The places people asked for
+        if: steps.rooms.outputs.url != ''
+        run: python make_site.py requests places-data/places "${{ steps.rooms.outputs.url }}" --most 4 || true
+
+      - name: Keep the places
+        run: |
+          cd places-data
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit --quiet -m "Places: $(ls places | grep -vc failed.json) in all"
+            git push --quiet origin HEAD:places
+          fi
+
+      - name: Write the site
+        run: python make_site.py site places-data/places _site --rooms "${{ steps.rooms.outputs.url }}"
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - name: Is GitHub Pages on?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The site is ready but not published: turn on Settings > Pages > Source: GitHub Actions, then run this again."
+          fi
+
+      - name: Keep the schedule on (GitHub switches it off after 60 days without activity)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/site.yml/enable" || true
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.pages == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

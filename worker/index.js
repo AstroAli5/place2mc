@@ -271,7 +271,7 @@ export class Requests extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS counts (who TEXT, day TEXT, n INTEGER, PRIMARY KEY (who, day))`);
   }
   async published() {                                // the places already on the site (checked every 10 minutes)
-    if (this.cache && Date.now() - this.cache.at < 600000) return this.cache.places;
+    if (this.cache && Date.now() - this.cache.at < (this.env.DEV === "1" ? 0 : 600000)) return this.cache.places;
     let places = [];
     try {
       const r = await fetch(new URL("places.json", this.env.SITE_URL).href, { cf: { cacheTtl: 300 } });
