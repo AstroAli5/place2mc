@@ -2,7 +2,7 @@
 # them (tests/game_server.py). Monaco comes from a saved map; Tahrir Square in Cairo from the live map (names in
 # Arabic). Run for the oldest version the worlds are for (1.21.4) and the newest release.
 # The second job runs place2mc Earth (earth.py): the same server, and places built in it while it runs when someone
-# asks with !go: Monaco from a saved map, then Tahrir Square by name from the live map, after a restart.
+# asks with !go: Monaco from a saved map, then Tahrir Square in Cairo by name from the live map, after a restart.
 # The repository owner accepted the Minecraft EULA (https://aka.ms/MinecraftEULA) for these test servers.
 name: Real game
 
@@ -93,4 +93,4 @@ jobs:
         run: python earth.py setup earthsrv --accept-eula --offline
 
       - name: Into the game
-        run: python tests/earth_game.py earthsrv monaco.osm --live "Tahrir Square"
+        run: python tests/earth_game.py earthsrv monaco.osm --live "Tahrir Square, Cairo"

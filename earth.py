@@ -34,6 +34,7 @@ import earthgrid  # noqa: E402
 import mcserver  # noqa: E402
 
 WORLD = "earth"
+BUILD_TIMEOUT = 15 * 60                         # seconds a place may take to download and build
 PACK = "place2mc_earth"
 EULA = "https://aka.ms/MinecraftEULA"
 CHAT = re.compile(r"\]: (?:\[Not Secure\] )?<([^>]{1,40})> !(go|where|help)\b ?(.*)$")
@@ -172,10 +173,13 @@ class Earth:
         say(self.server, who, f"Building {name}... (about a minute)")
         t = time.time()
         extra = os.environ.get("PLACE2MC_EXTRA", "").split()      # tests: a saved map instead of downloading
-        run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), f"--center={clat:.7f},{clon:.7f}",
-                              "--radius", str(earthgrid.CELL // 2), f"--spawn={lat:.7f},{lon:.7f}",
-                              "--structures", str(work), "--new-world", name[:60]] + extra,
-                             text=True, capture_output=True)
+        try:                                     # a map server that never answers must not hold up everyone after
+            run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), f"--center={clat:.7f},{clon:.7f}",
+                                  "--radius", str(earthgrid.CELL // 2), f"--spawn={lat:.7f},{lon:.7f}",
+                                  "--structures", str(work), "--new-world", name[:60]] + extra,
+                                 text=True, capture_output=True, timeout=BUILD_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f"downloading the map took over {BUILD_TIMEOUT // 60} minutes; try again later") from None
         meta_file = work / "place.json"
         if run.returncode or not meta_file.exists():
             self.status(f"could not build {name}: {(run.stdout + run.stderr)[-600:]}")

@@ -196,12 +196,14 @@ try:
     if live:
         env_note = "the live map"
         t = time.time()
-        m, at = go(live, 900)
+        m, at = go(live, 1000)
         ok = m is not None and m.group(1) is not None
-        if not ok and m is not None and "download" in m.group(0):
-            print(f"::warning::{live}: {m.group(0)[-200:]}")
-        check(ok, f"!go {live} by name, from {env_note}: " + (f"{m.group(1)} at {m.group(4)} {m.group(5)} {m.group(6)}"
-              if ok else (m.group(0)[-300:] if m else "no answer")) + f" ({time.time() - t:.0f} s)")
+        network = m is not None and not ok and re.search(r"(?i)download|took over|map for this place", m.group(0))
+        if network:                                  # the live map servers were busy: say so, the rest is proven
+            print(f"::warning::{live}: the live map could not be fetched this time: {m.group(0)[-200:]}")
+        else:
+            check(ok, f"!go {live} by name, from {env_note}: " + (f"{m.group(1)} at {m.group(4)} {m.group(5)} {m.group(6)}"
+                  if ok else (m.group(0)[-300:] if m else "no answer")) + f" ({time.time() - t:.0f} s)")
 finally:
     if proc and proc.poll() is None:
         stop()

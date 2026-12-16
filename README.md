@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 2.4.1" src="https://img.shields.io/badge/version-2.4.1-ff8a3d">
+  <img alt="Version 2.5" src="https://img.shields.io/badge/version-2.5-ff8a3d">
   <img alt="Java 1.21.4+" src="https://img.shields.io/badge/Minecraft%20Java-1.21.4%2B-62b47a">
   <img alt="Bedrock 1.21.120+" src="https://img.shields.io/badge/Bedrock-1.21.120%2B-3c8527">
   <img alt="Walk-through in any browser" src="https://img.shields.io/badge/walk--through-any%20browser-e8833a">
@@ -123,6 +123,44 @@ asks the app, which finds the place, makes an 800 by 800 block walk-through of i
 how far it has got) and opens it where you asked: at the main door if it is a building. Every place you go to is kept
 in **Your places** (a folder `place2mc places` in your home folder) and shown in gold on the app's map, so going back
 is instant. The same works from the app: pick a spot and press **Walk around it**.
+
+### place2mc Earth: any place, inside Minecraft
+
+Like WorldCraft: a Minecraft Java server where any place on Earth is built the moment someone asks for it, while
+everyone keeps playing. In the game's chat:
+
+| | |
+|---|---|
+| `!go Eiffel Tower` | build that place (an 800 by 800 block square around it) where it really is on Earth, and go there |
+| `!go 30.0444, 31.2357` | the same for a latitude and longitude |
+| `!where` | the latitude and longitude where you stand |
+| `!help` | how it works |
+
+A place someone has already been to is instant. Players with commands on can also type
+`/function go:to {q:"Eiffel Tower"}`. For a common name, add the city: `!go Tahrir Square, Cairo` (just
+"Tahrir Square" finds the one in Baghdad first). The full address is shown when you arrive.
+
+To run it (Python, and Java 21 or newer; Minecraft 26 needs Java 25):
+
+```
+python earth.py setup "place2mc Earth"      # downloads Mojang's server; asks you to accept the Minecraft EULA
+python earth.py run "place2mc Earth"        # then join from Minecraft Java at localhost
+```
+
+Friends join at your address (port 25565, on the same Wi-Fi or with the port forwarded on your router). The window
+that runs it is also the server's console.
+
+**How it fits the whole Earth in one world.** Every place goes where it is on Earth, at one block a metre
+(`earthgrid.py`): UTM, the surveyors' grid of 60 zones six degrees wide, each true to scale within 0.1 %, side by side
+along X inside Minecraft's world border. The Earth is cut into 800 by 800 block cells; asking for a place builds its
+cell (`place2mc.py --structures`) as structure files, and the game's own `/place template` puts them into the running
+world, 80 by 80 blocks at a time. The server places every block itself (its map files are never edited behind its
+back), and every part is checked in the game once it is placed.
+
+**Not there yet.** Each cell is built on its own, so two cells side by side do not quite join: their ground can be at
+different heights, and a cell is turned up to about 3 degrees from the grid near a zone's edge. Between built
+places there is only sky. One place is built at a time (others wait their turn, about a minute each, longer when the
+map servers are busy). The far north and south (above 84 N, below 80 S) are outside UTM. Bedrock does not have it yet.
 
 ### /go in the real game
 
@@ -431,6 +469,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.5** | place2mc Earth, like WorldCraft: a Minecraft server where `!go` and any place builds it where it really is on Earth while everyone plays (UTM at one block a metre, 800 by 800 block cells, the game's `/place template`), `!go` to a place already built is instant, `!where` gives your latitude and longitude; checked in Mojang's server for 1.21.4 and the newest release. |
 | **2.4.1** | Checked in the real game: Mojang's Minecraft Java server (1.21.4 and the newest release) opens worlds of Monaco and of Tahrir Square in Cairo and runs every `/function go` in them, whenever the converter changes (`.github/workflows/game.yml`); it found a missing part of `level.dat` (the End's dragon fight) that 1.21.4 reported as an error, now written as a new world has it. |
 | **2.4** | `/go` in the real game, like WorldCraft: in Java `/function go:` and Tab through every building, street and area of the place (`/function go:old_main`), in Bedrock `/function go/old_main`; `go:list` and `go:start`; the same spots as the walk-through's `/go`, from packs inside the worlds. |
 | **2.3.1** | Autumn only where it really happens: leaves turn only in climates with a cold season, so deserts, hot steppes and the tropics (Cairo, Phoenix, Dubai, Singapore) stay green, while New York, Tokyo and Venice still turn; the same rule in the walk-through and the Java and Bedrock worlds. The site now shows every place in the newest walk-through, so fixes reach places made before them. |
@@ -495,7 +534,12 @@ opens a Monaco world and a Tahrir Square world made from the live map (`.github/
 `tests/game_server.py`). It must read each world with no errors at all; then a test armour stand runs every
 `/function go`, and the game itself reports where it stands, which way it faces and that the ground under it is
 solid. That run found that 1.21.4 missed the End's dragon fight in `level.dat`, which is now written as a new world
-has it. The server runs with Minecraft's EULA accepted by the owner of this repository, for testing only.
+has it. place2mc Earth gets the same treatment (`tests/earth_game.py`): a test armour stand asks for Monaco, the
+cell is built and placed while the server runs, and the game reports where it landed, that the ground under it is
+solid, that blocks sampled from the structure files are there, that a second spot is instant and that Monaco is
+still there after a restart; then a place by name from the live map. `tests/check_earth.py` compares the grid with
+PROJ and the structure files with the same place written as a world, block for block. The servers run with
+Minecraft's EULA accepted by the owner of this repository, for testing only.
 
 Not checked yet: the Bedrock worlds in the real game, walking the Java worlds in the game's own client (the server
 opened them, but nobody has played them), two real
