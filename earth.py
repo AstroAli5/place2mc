@@ -42,6 +42,13 @@ JOINED = re.compile(r"\]: ([A-Za-z0-9_]{1,16}) joined the game")
 LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
 
+def _link_or_copy(src, dst):
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 def say(server, who, text):
     server.send(f"tellraw {who} " + json.dumps(f"[place2mc] {text}", ensure_ascii=False))
 
@@ -176,9 +183,12 @@ class Earth:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         if meta["size"] != [earthgrid.CELL, earthgrid.CELL]:
             raise ValueError(f"built {meta['size']}, not {earthgrid.CELL} x {earthgrid.CELL}")
-        target = self.folder / WORLD / "generated" / "place2mc" / "structure" / cid
-        shutil.rmtree(target, ignore_errors=True)
-        shutil.copytree(work / "structure", target)
+        # the world's own structure files: generated/<namespace>/structures/ in 1.21 (MC-272671), structure/ later;
+        # both, the second as hard links (no extra room on disk)
+        for i, folder_name in enumerate(("structures", "structure")):
+            target = self.folder / WORLD / "generated" / "place2mc" / folder_name / cid
+            shutil.rmtree(target, ignore_errors=True)
+            shutil.copytree(work / "structure", target, copy_function=shutil.copy2 if i == 0 else _link_or_copy)
         tiles, s = meta["tiles"], self.server
         for i, tl in enumerate(tiles):
             x0, z0 = ox + tl["x"], oz + tl["z"]
@@ -188,7 +198,7 @@ class Earth:
             # next command's answer comes once the placing is done, and then one block of the part must be there
             at = len(s.log)
             s.send(f"place template place2mc:{cid}/{tl['name']} {x0} {meta['y_min']} {z0}")
-            done = s.run("time query gametime", r"The time is", 600)
+            done = s.run("time query gametime", r"time is \d+", 600)   # "The time is N" (1.21), "The game time is N" (26)
             said = [l for l in s.log[at:] if l and re.search(r"(?i)no template|not loaded|failed|unknown|incorrect|"
                                                                   r"no palette|no block", l)]
             bx, by, bz = tl["probe"]
