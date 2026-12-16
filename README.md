@@ -148,14 +148,18 @@ python earth.py run "place2mc Earth"        # then join from Minecraft Java at l
 ```
 
 Friends join at your address (port 25565, on the same Wi-Fi or with the port forwarded on your router). The window
-that runs it is also the server's console.
+that runs it is also the server's console. The server gets 4 GB of memory; for more, set it up again with
+`--memory 6G` (the places already built stay).
 
 **How it fits the whole Earth in one world.** Every place goes where it is on Earth, at one block a metre
 (`earthgrid.py`): UTM, the surveyors' grid of 60 zones six degrees wide, each true to scale within 0.1 %, side by side
 along X inside Minecraft's world border. The Earth is cut into 800 by 800 block cells; asking for a place builds its
 cell (`place2mc.py --structures`) as structure files, and the game's own `/place template` puts them into the running
 world, 80 by 80 blocks at a time. The server places every block itself (its map files are never edited behind its
-back), and every part is checked in the game once it is placed.
+back), and every part is checked in the game once it is placed. At setup the server lists the blocks it knows
+(its own data report), and the files are written the way that version saves them, so the game loads them as they
+are rather than upgrading each block first; once a place is in, the game is told to forget its files (`/reload`), so
+its memory does not fill up place by place.
 
 **Not there yet.** Each cell is built on its own, so two cells side by side do not quite join: their ground can be at
 different heights, and a cell is turned up to about 3 degrees from the grid near a zone's edge. Between built

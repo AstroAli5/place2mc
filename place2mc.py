@@ -4276,15 +4276,50 @@ def _structure_blocks(sub, top, skip=()):
     return used, rec.tobytes(), n
 
 
-def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE):
+RENAMED = {"minecraft:grass": "minecraft:short_grass"}     # blocks renamed since 1.18.2 (grass: 1.20.3)
+
+
+def target_entry(block_id, target):
+    """The palette entry of a block as the target version names it (target: earth.py's target.json, made from the
+    server's own data report), or None if that version has no such block or state."""
+    name, props = BLOCKS[block_id]
+    known = target["blocks"]
+    if name not in known:
+        name = RENAMED.get(name, name)
+        if name not in known:
+            return None
+    allowed = known[name]
+    if any(k not in allowed or str(v) not in allowed[k] for k, v in (props or {}).items()):
+        return None
+    payload = nbt_string("Name", name)
+    if props:
+        payload += nbt_compound("Properties", b"".join(nbt_string(k, str(v)) for k, v in sorted(props.items())))
+    return payload + b"\x00"
+
+
+def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE, target=None):
     """The built area as structure files (the format a structure block saves), tile x tile blocks each, for /place
     template in a running world: folder/<name>.nbt for every tile that is not empty. Their blocks keep the chunk
     files' DataVersion (1.18.2), so newer versions upgrade them as they do the chunks. Sign text goes in each sign's
     block entity; beds get theirs from the game. Returns the tiles: name, x, z (from the north-west corner), w, d, h,
-    n (blocks in it) and probe (its highest block)."""
+    n (blocks in it), probe (its highest block) and, with a target, signs.
+    target (earth.py's target.json: a server's DataVersion and block states): the files are written as that version
+    saves them, so the game loads them as they are. Upgrading an older file runs Minecraft's data fixer over every
+    block on the server's main thread, and in 26.x one dense tile can take over a minute, which stops the server.
+    The signs then go in a small file of their own (<name>_signs), in the old format the game upgrades. A tile with
+    a block the target does not know is written the old way."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     texts = {(int(y), int(z), int(x)): (lines, colour) for y, z, x, _, lines, colour in signs}
+    entries = {}                                             # block number -> palette entry in the target's terms
+
+    def file(name, version, size, palette, count, body):
+        data = (nbt_int("DataVersion", version) + nbt_list("size", 3, [struct.pack(">i", v) for v in size])
+                + nbt_list("palette", 10, palette) + b"\x09" + _name("blocks") + b"\x0a" + struct.pack(">i", count)
+                + body + nbt_list("entities", 0, []))
+        with open(folder / f"{name}.nbt", "wb") as fh:
+            fh.write(gzip.compress(nbt_compound("", data), 6, mtime=0))
+
     tiles = []
     for z0 in range(0, vol.shape[1], tile):
         for x0 in range(0, vol.shape[2], tile):
@@ -4293,33 +4328,42 @@ def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE):
             if not len(layers):
                 continue
             top = int(layers[-1]) + 1
+            size = (sub.shape[2], top, sub.shape[1])
             mine = {(y, z - z0, x - x0): t for (y, z, x), t in texts.items()
                     if z0 <= z < z0 + tile and x0 <= x < x0 + tile and y < top}
             used, raw, n = _structure_blocks(sub, top, skip=tuple(mine))
-            index = {int(b): i for i, b in enumerate(used)}
+            name = f"t{x0 // tile}_{z0 // tile}"
+            record = {"name": name, "x": x0, "z": z0, "w": int(sub.shape[2]), "d": int(sub.shape[1]), "h": top}
+            if target is not None:
+                for b in used:
+                    if int(b) not in entries:
+                        entries[int(b)] = target_entry(int(b), target)
+            split = target is not None and all(entries[int(b)] is not None for b in used)
+            index = {int(b): i for i, b in enumerate(used)} if not split else {}
             extra = []
             for (y, z, x), (lines, colour) in mine.items():
                 b = int(sub[y, z, x])
                 if b not in index:
                     index[b] = len(index)
-                    used = np.append(used, b)
+                    if not split:
+                        used = np.append(used, b)
                 be = nbt_string("id", "minecraft:sign") + b"".join(
                     nbt_string(f"Text{i + 1}", json.dumps({"text": line}, ensure_ascii=False)) for i, line in enumerate(lines[:4]))
                 be += nbt_string("Color", colour) + nbt_byte("GlowingText", 0)
                 extra.append(nbt_list("pos", 3, [struct.pack(">i", v) for v in (x, y, z)]) + nbt_int("state", index[b])
                              + nbt_compound("nbt", be) + b"\x00")
-            body = (nbt_int("DataVersion", DATA_VERSION)
-                    + nbt_list("size", 3, [struct.pack(">i", v) for v in (sub.shape[2], top, sub.shape[1])])
-                    + nbt_list("palette", 10, [palette_entry(int(b)) for b in used])
-                    + b"\x09" + _name("blocks") + b"\x0a" + struct.pack(">i", n + len(extra)) + raw + b"".join(extra)
-                    + nbt_list("entities", 0, []))
-            name = f"t{x0 // tile}_{z0 // tile}"
-            with open(folder / f"{name}.nbt", "wb") as fh:
-                fh.write(gzip.compress(nbt_compound("", body), 6, mtime=0))
+            if split:                      # the blocks as the target saves them; the signs on their own, the old way
+                file(name, target["data_version"], size, [entries[int(b)] for b in used], n, raw)
+                if extra:
+                    signs_at = sorted(index, key=index.get)
+                    file(f"{name}_signs", DATA_VERSION, size, [palette_entry(b) for b in signs_at], len(extra), b"".join(extra))
+                    record["signs"] = f"{name}_signs"
+            else:
+                file(name, DATA_VERSION, size, [palette_entry(int(b)) for b in used], n + len(extra), raw + b"".join(extra))
             ys, zs, xs = np.nonzero(sub[:top] != AIR)
             k = int(np.argmax(ys))                                   # its highest block: one to look for once placed
-            tiles.append({"name": name, "x": x0, "z": z0, "w": int(sub.shape[2]), "d": int(sub.shape[1]), "h": top,
-                          "n": int(n + len(extra)), "probe": [int(xs[k]), int(ys[k]), int(zs[k])]})
+            record.update({"n": int(n + len(extra)), "probe": [int(xs[k]), int(ys[k]), int(zs[k])]})
+            tiles.append(record)
     return tiles
 
 
@@ -4547,6 +4591,9 @@ def main():
     ap.add_argument("--structures", metavar="FOLDER",
                     help="only write the built area as structure files in FOLDER, with place.json and stand.npy: "
                          "for place2mc Earth (earth.py), which places them in a running world")
+    ap.add_argument("--structures-target", metavar="JSON",
+                    help="with --structures: write them as one Minecraft version saves them (earth.py's target.json: "
+                         "its DataVersion and block states, from the server's data report), so it need not upgrade them")
     ap.add_argument("--walk-only", metavar="FOLDER",
                     help="only make the walk-through page (and the preview picture) in FOLDER: no Minecraft world. "
                          "Quicker; the place2mc app uses it for /go to anywhere")
@@ -4707,7 +4754,8 @@ def main():
     import gopack                                                     # gopack.py sits next to this file
     go_game = gopack.places(go, ground.shape[0], Y_MIN, gopack.aliases_from(elements))
     if args.structures:                       # place2mc Earth: the area as structure files, and what earth.py needs
-        tiles = write_structures(vol, out_dir / "structure", getattr(build_volume, "signs", ()))
+        target = json.loads(Path(args.structures_target).read_text(encoding="utf-8")) if args.structures_target else None
+        tiles = write_structures(vol, out_dir / "structure", getattr(build_volume, "signs", ()), target=target)
         standable, feet = standable_ground(vol, ground, build_volume.surface)
         np.save(out_dir / "stand.npy", np.where(standable, feet, -1).astype(np.int16))
         meta = {"name": label, "lat": lat, "lon": lon, "size": [int(vol.shape[2]), int(vol.shape[1])],

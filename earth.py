@@ -78,6 +78,58 @@ def datapack(world):
         'where it really is on Earth and you go there. !where says where you are."\n', encoding="utf-8")
 
 
+def data_version(jar):
+    """The DataVersion a server jar saves worlds with (world_version in its version.json)."""
+    import io
+    import zipfile
+    with zipfile.ZipFile(jar) as z:
+        if "version.json" in z.namelist():
+            return int(json.loads(z.read("version.json"))["world_version"])
+        for name in z.namelist():                      # the bundler's own jar inside
+            if name.startswith("META-INF/versions/") and name.endswith(".jar"):
+                with zipfile.ZipFile(io.BytesIO(z.read(name))) as inner:
+                    return int(json.loads(inner.read("version.json"))["world_version"])
+    raise ValueError("no version.json in the server jar")
+
+
+def make_target(folder):
+    """target.json: the server's DataVersion and every block state it knows, from its own data report (java
+    -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports). place2mc.py --structures-target then
+    writes the structure files as this version saves them and the game loads them as they are; without it the game
+    upgrades every block of every file as it loads it, which in Minecraft 26 can stop the server on a dense city."""
+    folder = Path(folder)
+    out = folder / "report"
+    shutil.rmtree(out, ignore_errors=True)
+    try:
+        print("Reading the server's list of blocks...")
+        run = subprocess.run(["java", "-DbundlerMainClass=net.minecraft.data.Main", "-jar", "server.jar", "--reports",
+                              "--output", "report"], cwd=folder, capture_output=True, text=True, timeout=900)
+        found = sorted(out.rglob("blocks.json"))
+        if not found:
+            raise RuntimeError((run.stdout + run.stderr).strip()[-300:] or f"exit code {run.returncode}")
+        blocks = json.loads(found[0].read_text(encoding="utf-8"))
+        target = {"version": (folder / "version.txt").read_text().strip(), "data_version": data_version(folder / "server.jar"),
+                  "blocks": {name: b.get("properties", {}) for name, b in blocks.items()}}
+        (folder / "target.json").write_text(json.dumps(target), encoding="utf-8")
+        print(f"{len(blocks)} blocks, DataVersion {target['data_version']}: places are written as this version saves them")
+    except Exception as exc:
+        (folder / "target.json").unlink(missing_ok=True)
+        print(f"Note: could not read the server's list of blocks ({type(exc).__name__}: {exc}); places will be slower "
+              "to put in, as the game upgrades them first")
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def target_for(folder):
+    """target.json if it is for the server here (made again after an update), else None."""
+    folder = Path(folder)
+    f = folder / "target.json"
+    version = (folder / "version.txt").read_text().strip() if (folder / "version.txt").exists() else None
+    if not f.exists() or json.loads(f.read_text(encoding="utf-8")).get("version") != version:
+        make_target(folder)
+    return f if f.exists() else None
+
+
 def setup(folder, version, accept, offline=False, memory=None):
     folder = Path(folder)
     if not accept:
@@ -104,6 +156,7 @@ def setup(folder, version, accept, offline=False, memory=None):
         world.mkdir(parents=True, exist_ok=True)
         place2mc.write_level_dat(world, "place2mc Earth", (0, 64, 0), datapacks=("file/" + PACK,))
         datapack(world)
+    make_target(folder)
     state = load_state(folder)                     # setting up again keeps the record of the places built
     state.update({"version": vid, "memory": memory or state.get("memory") or MEMORY})
     save_state(folder, state)
@@ -163,6 +216,7 @@ def spot_in(folder, cid, x, z, reach=96):
 class Earth:
     def __init__(self, folder):
         self.folder = Path(folder)
+        self.target = target_for(self.folder)          # before the server starts: both unpack its libraries
         self.server = mcserver.Server((self.folder / "server.jar").resolve(), self.folder,
                                       memory=load_state(self.folder).get("memory") or MEMORY)
         self.jobs, self.n, self.held = queue.Queue(), 0, 0
@@ -192,6 +246,8 @@ class Earth:
         say(self.server, who, f"Building {name}... (about a minute)")
         t = time.time()
         extra = os.environ.get("PLACE2MC_EXTRA", "").split()      # tests: a saved map instead of downloading
+        if self.target:
+            extra += ["--structures-target", str(self.target.resolve())]
         try:                                     # a map server that never answers must not hold up everyone after
             run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), f"--center={clat:.7f},{clon:.7f}",
                                   "--radius", str(earthgrid.CELL // 2), f"--spawn={lat:.7f},{lon:.7f}",
@@ -221,6 +277,8 @@ class Earth:
             # next command's answer comes once the placing is done, and then one block of the part must be there
             at = len(s.log)
             s.send(f"place template place2mc:{cid}/{tl['name']} {x0} {meta['y_min']} {z0}")
+            if tl.get("signs"):                                        # the signs' own small file, on top
+                s.send(f"place template place2mc:{cid}/{tl['signs']} {x0} {meta['y_min']} {z0}")
             done = s.run("time query gametime", r"time is \d+", 600)   # "The time is N" (1.21), "The game time is N" (26)
             said = [l for l in s.log[at:] if l and re.search(r"(?i)no template|not loaded|failed|unknown|incorrect|"
                                                                   r"no palette|no block", l)]

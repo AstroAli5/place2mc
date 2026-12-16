@@ -92,20 +92,22 @@ check(earth.LATLON.match("48.8584, 2.2945") and earth.LATLON.match("-33.85,151.2
 # ------------------------------------------------------------------ structure files = the Java world
 def read_structures(folder, meta):
     """{(x, y, z) from the build's north-west corner and the bottom layer: (name, props)} and the signs' text."""
-    out, signs = {}, {}
-    for t in meta["tiles"]:
-        nbt = nbtlib.load(Path(folder) / "structure" / f"{t['name']}.nbt")
+    out, signs, sizes = {}, {}, {}
+    for t, file in [(t, f) for t in meta["tiles"] for f in (t["name"], t.get("signs")) if f]:
+        nbt = nbtlib.load(Path(folder) / "structure" / f"{file}.nbt")
         pal = [(str(p["Name"]), tuple(sorted((str(k), str(v)) for k, v in p.get("Properties", {}).items()
                                              if str(k) in load_world.KEEP_PROPS)))      # what the world reader keeps
                for p in nbt["palette"]]
         sx, sy, sz = (int(v) for v in nbt["size"])
         assert (sx, sz, sy) == (t["w"], t["d"], t["h"]), (t, sx, sy, sz)
-        assert t["n"] == len(nbt["blocks"]), (t, len(nbt["blocks"]))       # the count earth.py frees memory by
+        sizes[t["name"]] = sizes.get(t["name"], 0) + len(nbt["blocks"])
         for b in nbt["blocks"]:
             x, y, z = (int(v) for v in b["pos"])
             out[(t["x"] + x, y, t["z"] + z)] = pal[int(b["state"])]
             if "nbt" in b:
                 signs[(t["x"] + x, y, t["z"] + z)] = [json.loads(str(b["nbt"][f"Text{i}"]))["text"] for i in range(1, 5)]
+    for t in meta["tiles"]:
+        assert t["n"] == sizes[t["name"]], (t, sizes[t["name"]])           # the count earth.py frees memory by
     return out, signs
 
 
@@ -148,6 +150,36 @@ with tempfile.TemporaryDirectory(prefix="place2mc-earth-") as tmp:
                 k = (int(be["x"]) - origin[0], int(be["y"]) - origin[1], int(be["z"]) - origin[2])
                 world_text[k] = [json.loads(str(be[f"Text{i}"]))["text"] for i in range(1, 5)]
     check(signs == world_text and len(signs) > 0, f"every sign has the same text: {len(signs)} signs")
+
+    # written as a newer version saves them (earth.py's target.json, from the server's own block list): here a
+    # version that knows every block these files use, with grass under its newer name
+    used = set()
+    for t in meta["tiles"]:
+        for p in nbtlib.load(tmp / "s" / "structure" / f"{t['name']}.nbt")["palette"]:
+            used.add((str(p["Name"]), tuple((str(k), str(v)) for k, v in p.get("Properties", {}).items())))
+    known = {}
+    for name, props in used:
+        name = {"minecraft:grass": "minecraft:short_grass"}.get(name, name)
+        for k, v in props:
+            known.setdefault(name, {}).setdefault(k, []).append(v)
+        known.setdefault(name, {})
+    (tmp / "target.json").write_text(json.dumps({"version": "test", "data_version": 4189, "blocks": known}))
+    t_run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), *common, "--structures", str(tmp / "t"),
+                            "--structures-target", str(tmp / "target.json"), "--new-world", "Monaco"],
+                           text=True, capture_output=True)
+    tmeta = json.loads((tmp / "t" / "place.json").read_text(encoding="utf-8")) if t_run.returncode == 0 else {"tiles": []}
+    versions = {int(nbtlib.load(tmp / "t" / "structure" / f"{t['name']}.nbt")["DataVersion"]) for t in tmeta["tiles"]}
+    names = {str(p["Name"]) for t in tmeta["tiles"] for p in nbtlib.load(tmp / "t" / "structure" / f"{t['name']}.nbt")["palette"]}
+    check(t_run.returncode == 0 and versions == {4189} and "minecraft:grass" not in names
+          and ("minecraft:short_grass" in names) == any(n == "minecraft:grass" for n, _ in used),
+          f"for a newer version: every file in its DataVersion ({sorted(versions)}), its block names"
+          + ("" if t_run.returncode == 0 else ": " + t_run.stderr[-400:]))
+    sign_files = [t["signs"] for t in tmeta["tiles"] if t.get("signs")]
+    sign_versions = {int(nbtlib.load(tmp / "t" / "structure" / f"{f}.nbt")["DataVersion"]) for f in sign_files}
+    tblocks, tsigns = read_structures(tmp / "t", tmeta)
+    renamed = {k: ({"minecraft:grass": "minecraft:short_grass"}.get(v[0], v[0]), v[1]) for k, v in blocks.items()}
+    check(sign_versions == {2975} and tsigns == signs and tblocks == renamed,
+          f"and the same blocks, the signs in {len(sign_files)} small files of their own (old format, upgraded on load)")
 
 print(f"\n{len(fails)} failed" if fails else "\nall Earth checks pass")
 sys.exit(1 if fails else 0)
