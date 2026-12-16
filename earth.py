@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""place2mc Earth: a Minecraft Java server where any place on Earth is built when someone asks for it, like
+WorldCraft. In the game's chat type
+
+    !go Eiffel Tower          !go 30.0444, 31.2357          !where          !help
+
+and the place is built around that spot, in the running world, at its real place on Earth (earthgrid.py: UTM at one
+block a metre, an 800 x 800 cell for each place), and you are taken there. A place someone already went to is
+instant. Players with commands on can also use /function go:to {q:"Eiffel Tower"}.
+
+    python earth.py setup FOLDER      Mojang's server (you accept the Minecraft EULA first), the Earth world, settings
+    python earth.py run FOLDER        start it: join from Minecraft Java at localhost (friends: your address)
+
+How a place gets in: place2mc.py --structures builds the cell around the spot as structure files; they go into the
+world's generated/place2mc/structure folder and /place template puts them in, 80 x 80 blocks at a time, each part
+force-loaded while it is placed. The server never has its files written behind its back. The console works as
+usual: type server commands there."""
+import argparse
+import json
+import math
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import earthgrid  # noqa: E402
+import mcserver  # noqa: E402
+
+WORLD = "earth"
+PACK = "place2mc_earth"
+EULA = "https://aka.ms/MinecraftEULA"
+CHAT = re.compile(r"\]: (?:\[Not Secure\] )?<([^>]{1,40})> !(go|where|help)\b ?(.*)$")
+SAID = re.compile(r"\]: \[([^\]]{1,40})\] !(go|where|help)\b ?(.*)$")      # /say, as /function go:to does
+JOINED = re.compile(r"\]: ([A-Za-z0-9_]{1,16}) joined the game")
+LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
+
+
+def say(server, who, text):
+    server.send(f"tellraw {who} " + json.dumps(f"[place2mc] {text}", ensure_ascii=False))
+
+
+# ------------------------------------------------------------------------------------------------ setup
+
+def datapack(world):
+    """/function go:to {q:"..."} and go:help: the go:to function tags whoever ran it and says !go <q> in chat, which
+    earth.py hears like a chat message (function macros, Java 1.20.2 and newer)."""
+    pack = Path(world) / "datapacks" / PACK
+    fdir = pack / "data" / "go" / "function"
+    fdir.mkdir(parents=True, exist_ok=True)
+    meta = {"pack": {"description": "place2mc Earth: /function go:to {q:\"place\"}", "pack_format": 61,
+                     "supported_formats": [61, 999], "min_format": 61, "max_format": 999}}
+    (pack / "pack.mcmeta").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    (fdir / "to.mcfunction").write_text("# /function go:to {q:\"Eiffel Tower\"}: build that place and go there\n"
+                                        "tag @s add place2mc_new\n$say !go $(q)\n", encoding="utf-8")
+    (fdir / "help.mcfunction").write_text(
+        'tellraw @s "[place2mc] Type !go and a place in chat (!go Eiffel Tower, or !go 48.8584, 2.2945): it is built '
+        'where it really is on Earth and you go there. !where says where you are."\n', encoding="utf-8")
+
+
+def setup(folder, version, accept, offline=False):
+    folder = Path(folder)
+    if not accept:
+        print(f"Mojang's Minecraft server only runs if you accept the Minecraft EULA: {EULA}")
+        if input("Do you accept it? Type yes: ").strip().lower() != "yes":
+            sys.exit("Not set up: the EULA was not accepted.")
+    folder.mkdir(parents=True, exist_ok=True)
+    if (folder / "server.jar").exists() and (folder / "version.txt").exists() and version in ("latest", (folder / "version.txt").read_text().strip()):
+        vid = (folder / "version.txt").read_text().strip()             # already downloaded: keep it
+        print(f"Using the Minecraft {vid} server already here")
+    else:
+        print(f"Downloading Mojang's Minecraft server ({version})...")
+        vid, java = mcserver.fetch(version, folder)
+        print(f"Minecraft {vid} (needs Java {java} or newer)")
+    (folder / "eula.txt").write_text(f"# accepted by the person who set up this server ({EULA})\neula=true\n")
+    (folder / "server.properties").write_text(
+        f"level-name={WORLD}\nmotd=place2mc Earth: type !go and any place\ngamemode=creative\ndifficulty=peaceful\n"
+        f"allow-flight=true\nspawn-protection=0\nenable-command-block=false\nonline-mode={'false' if offline else 'true'}\n")
+    world = folder / WORLD
+    if not (world / "level.dat").exists():
+        import place2mc
+        world.mkdir(parents=True, exist_ok=True)
+        place2mc.write_level_dat(world, "place2mc Earth", (0, 64, 0), datapacks=("file/" + PACK,))
+        datapack(world)
+    state_file(folder).write_text(json.dumps({"version": vid, "cells": {}, "lobby": False}, indent=1))
+    print(f"Ready. Start it with:  python earth.py run \"{folder}\"")
+
+
+# ------------------------------------------------------------------------------------------------ the cells
+
+def state_file(folder):
+    return Path(folder) / "earth.json"
+
+
+def load_state(folder):
+    f = state_file(folder)
+    return json.loads(f.read_text()) if f.exists() else {"cells": {}, "lobby": False}
+
+
+def save_state(folder, state):
+    tmp = state_file(folder).with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False))
+    tmp.replace(state_file(folder))
+
+
+def resolve(query):
+    """(lat, lon, name) for a query: "lat, lon" or a place name (OpenStreetMap's search)."""
+    m = LATLON.match(query)
+    if m:
+        lat, lon = float(m.group(1)), float(m.group(2))
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("that is not a latitude and longitude")
+        return lat, lon, f"{lat:.4f}, {lon:.4f}"
+    import place2mc
+    try:
+        lat, lon, full = place2mc.geocode(query)
+    except SystemExit as exc:                                     # place2mc says why and exits: keep the reason
+        raise ValueError(str(exc)) from None
+    return lat, lon, full
+
+
+def spot_in(folder, cid, x, z, reach=96):
+    """Where to stand in a built cell nearest Minecraft (x, z): the middle of a free block, or None."""
+    import numpy as np
+    info = load_state(folder)["cells"][cid]
+    stand = np.load(Path(folder) / "cells" / cid / "stand.npy")
+    ox, oz = info["origin"]
+    lx, lz = int(math.floor(x - ox)), int(math.floor(z - oz))
+    z0, z1 = max(0, lz - reach), min(stand.shape[0], lz + reach + 1)
+    x0, x1 = max(0, lx - reach), min(stand.shape[1], lx + reach + 1)
+    zs, xs = np.nonzero(stand[z0:z1, x0:x1] >= 0)
+    if not len(zs):
+        return None
+    i = int(np.argmin((zs + z0 - lz) ** 2 + (xs + x0 - lx) ** 2))
+    bz, bx = int(zs[i] + z0), int(xs[i] + x0)
+    return ox + bx + 0.5, info["y_min"] + int(stand[bz, bx]), oz + bz + 0.5
+
+
+class Earth:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.server = mcserver.Server((self.folder / "server.jar").resolve(), self.folder)
+        self.jobs, self.n = queue.Queue(), 0
+        self.lock = threading.Lock()
+
+    def status(self, text):
+        print(f"place2mc: {text}", flush=True)
+
+    # -------------------------------------------------------------------------------------------- building
+    def build(self, cell, lat, lon, who, name):
+        """Build a cell (place2mc.py --structures) and place it in the world."""
+        cid = earthgrid.cell_id(cell)
+        ox, oz = earthgrid.cell_origin(cell)
+        clat, clon = earthgrid.cell_centre(cell)
+        work = self.folder / "cells" / cid
+        shutil.rmtree(work, ignore_errors=True)
+        say(self.server, who, f"Building {name}... (about a minute)")
+        t = time.time()
+        extra = os.environ.get("PLACE2MC_EXTRA", "").split()      # tests: a saved map instead of downloading
+        run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), f"--center={clat:.7f},{clon:.7f}",
+                              "--radius", str(earthgrid.CELL // 2), f"--spawn={lat:.7f},{lon:.7f}",
+                              "--structures", str(work), "--new-world", name[:60]] + extra,
+                             text=True, capture_output=True)
+        meta_file = work / "place.json"
+        if run.returncode or not meta_file.exists():
+            self.status(f"could not build {name}: {(run.stdout + run.stderr)[-600:]}")
+            raise ValueError("the map for this place could not be downloaded or built")
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if meta["size"] != [earthgrid.CELL, earthgrid.CELL]:
+            raise ValueError(f"built {meta['size']}, not {earthgrid.CELL} x {earthgrid.CELL}")
+        target = self.folder / WORLD / "generated" / "place2mc" / "structure" / cid
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(work / "structure", target)
+        tiles, s = meta["tiles"], self.server
+        for i, tl in enumerate(tiles):
+            x0, z0 = ox + tl["x"], oz + tl["z"]
+            x1, z1 = x0 + tl["w"] - 1, z0 + tl["d"] - 1
+            s.run(f"forceload add {x0} {z0} {x1} {z1}", r"(?i)marked|force ?load", 60)
+            m = s.run(f"place template place2mc:{cid}/{tl['name']} {x0} {meta['y_min']} {z0}",
+                      r"(?i)placed structure|no template|could not|couldn't|not loaded|unable|invalid|unknown|failed", 300)
+            s.run(f"forceload remove {x0} {z0} {x1} {z1}", r"(?i)unmarked|force ?load|no longer", 60)
+            if m is None or "placed" not in m.group(0).lower():
+                raise ValueError(f"the game did not place part {tl['name']}: {m.group(0) if m else 'no answer'}")
+            if (i + 1) % 10 == 0 and i + 1 < len(tiles):
+                say(s, who, f"Building {name}: {100 * (i + 1) // len(tiles)}%")
+        with self.lock:
+            state = load_state(self.folder)
+            state["cells"][cid] = {"name": name, "lat": clat, "lon": clon, "origin": [ox, oz], "y_min": meta["y_min"],
+                                   "tiles": len(tiles), "built": int(time.time()), "seconds": round(time.time() - t)}
+            save_state(self.folder, state)
+        self.status(f"built {cid} ({name}): {len(tiles)} parts in {time.time() - t:.0f} s")
+
+    def go(self, who, query):
+        """Find the place, build its cell if no one has been there yet, and take who there."""
+        if not query.strip():
+            say(self.server, who, "Type !go and a place: !go Eiffel Tower, or !go 48.8584, 2.2945")
+            return
+        try:
+            lat, lon, full = resolve(query)
+            x, z = earthgrid.to_mc(lat, lon)
+        except ValueError as exc:
+            say(self.server, who, f"Could not go to {query}: {exc}")
+            self.status(f"{who}: {query}: {exc}")
+            return
+        cell = earthgrid.cell_of(x, z)
+        cid = earthgrid.cell_id(cell)
+        name = full.split(",")[0].strip() or query
+        if cid not in load_state(self.folder)["cells"]:
+            try:
+                self.build(cell, lat, lon, who, name)
+            except ValueError as exc:
+                say(self.server, who, f"Could not build {name}: {exc}")
+                return
+        spot = spot_in(self.folder, cid, x, z)
+        if spot is None:
+            say(self.server, who, f"No room to stand near {name}.")
+            return
+        sx, sy, sz = spot
+        self.server.send(f"tp {who} {sx} {sy} {sz}")
+        say(self.server, who, f"Welcome to {full}")
+        self.status(f"{who} went to {full} ({lat:.5f}, {lon:.5f}): {sx} {sy} {sz} in {cid}")
+
+    def where(self, who):
+        m = self.server.run(f"data get entity {who} Pos", r"entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]")
+        if not m:
+            return
+        x, _, z = (float(v) for v in m.groups())
+        try:
+            lat, lon = earthgrid.from_mc(x, z)
+        except Exception:
+            return
+        say(self.server, who, f"You are at {lat:.5f}, {lon:.5f} (UTM zone {int(math.floor(x / earthgrid.ZONE_WIDTH)) + 31})")
+
+    # -------------------------------------------------------------------------------------------- the loop
+    def worker(self):
+        while True:
+            kind, who, arg = self.jobs.get()
+            try:
+                if kind == "go":
+                    self.go(who, arg)
+                elif kind == "where":
+                    self.where(who)
+                else:
+                    self.server.send(f"execute as {who} run function go:help")
+            except Exception as exc:                                   # one bad request never stops the server
+                self.status(f"{who}: {arg}: {type(exc).__name__}: {exc}")
+                say(self.server, who, "Something went wrong; try again.")
+
+    def lobby(self):
+        """The first time: a platform at the world's spawn, where newcomers arrive."""
+        state = load_state(self.folder)
+        if state.get("lobby"):
+            return
+        s = self.server
+        s.run("forceload add 0 0", r"(?i)marked|force ?load")
+        time.sleep(1)
+        s.run("fill -8 63 -8 8 63 8 minecraft:smooth_stone", r"(?i)filled|no blocks|successfully")
+        s.run("fill -8 64 -8 8 64 8 minecraft:air", r"(?i)filled|no blocks|successfully|could not")
+        s.run("setworldspawn 0 64 0", r"(?i)spawn")
+        s.run("forceload remove 0 0", r"(?i)unmarked|force ?load")
+        with self.lock:
+            state = load_state(self.folder)
+            state["lobby"] = True
+            save_state(self.folder, state)
+
+    def run(self):
+        s = self.server
+        if not s.wait_for(r"Done \(", 900):
+            print("\n".join(l for l in s.log[-40:] if l))
+            sys.exit("The Minecraft server did not start.")
+        self.lobby()
+        threading.Thread(target=self.worker, daemon=True).start()
+        threading.Thread(target=self.console, daemon=True).start()
+        self.status("ready: join from Minecraft Java and type !go and any place in chat")
+        i = 0
+        while True:
+            with s.cond:
+                while i >= len(s.log):
+                    s.cond.wait(1)
+                line = s.log[i]
+                i += 1
+            if line is None:
+                break
+            print(line, flush=True)
+            m = CHAT.search(line) or SAID.search(line)
+            if m:
+                who, kind, arg = m.group(1), m.group(2), m.group(3).strip()
+                if m.re is SAID:
+                    if who == "Server":                               # said by the console itself: no one to take
+                        continue
+                    self.n += 1
+                    tag = f"place2mc_{self.n}"                        # whoever ran go:to, tagged place2mc_new
+                    s.send(f"tag @e[tag=place2mc_new] add {tag}")
+                    s.send(f"tag @e[tag={tag}] remove place2mc_new")
+                    who = f"@e[tag={tag},limit=1]"
+                self.jobs.put((kind, who, arg))
+                if self.jobs.qsize() > 1:
+                    say(s, who, f"Coming up: {self.jobs.qsize() - 1} place(s) before yours.")
+                continue
+            j = JOINED.search(line)
+            if j:
+                say(s, j.group(1), "Welcome to place2mc Earth. Type !go and any place on Earth, e.g. !go Eiffel Tower")
+
+    def console(self):
+        """What is typed in this window goes to the server, as in its own console."""
+        for line in sys.stdin:
+            if line.strip():
+                self.server.send(line.rstrip("\n"))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="what", required=True)
+    a = sub.add_parser("setup", help="download the server and make the Earth world")
+    a.add_argument("folder")
+    a.add_argument("--version", default="latest", help="Minecraft version (default: the newest release; 1.21.4 or newer)")
+    a.add_argument("--accept-eula", action="store_true", help=f"you accept the Minecraft EULA ({EULA})")
+    a.add_argument("--offline", action="store_true", help="online-mode=false (no Minecraft accounts checked; for tests)")
+    r = sub.add_parser("run", help="start the server")
+    r.add_argument("folder")
+    args = ap.parse_args()
+    if args.what == "setup":
+        setup(args.folder, args.version, args.accept_eula, args.offline)
+    else:
+        earth = Earth(args.folder)
+        try:
+            earth.run()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            earth.server.stop()
+
+
+if __name__ == "__main__":
+    main()

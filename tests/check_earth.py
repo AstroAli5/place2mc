@@ -1,0 +1,150 @@
+"""place2mc Earth, without a game: the Earth grid (earthgrid.py) and the structure files earth.py places.
+
+Checks: UTM against PROJ (reference points worked out with pyproj 3.8 / PROJ 9.8, so PROJ is not needed here);
+Minecraft coordinates and back; every zone inside the world border with no cell across two zones; and a Monaco
+build written as structure files (place2mc.py --structures) is, block for block and sign for sign, the same as the
+same build written as a Java world.
+
+    python tests/check_earth.py OSM_FILE"""
+import gzip
+import json
+import math
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import nbtlib
+import numpy as np
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "tests"))
+import earthgrid as g  # noqa: E402
+
+fails = []
+
+
+def check(ok, what):
+    print(("  ok    " if ok else "  FAIL  ") + what, flush=True)
+    if not ok:
+        fails.append(what)
+
+
+# ------------------------------------------------------------------ the grid
+PROJ = [   # lat, lon, zone, easting, signed northing (pyproj: EPSG:326xx / 327xx, southern northings less 10,000 km)
+    (48.8584, 2.2945, 31, 448252.001, 5411954.910),       # Eiffel Tower
+    (30.0444, 31.2357, 36, 329899.643, 3325016.736),      # Tahrir Square
+    (40.758, -73.9855, 18, 585632.974, 4512388.313),      # Times Square
+    (-33.8568, 151.2153, 56, 334900.570, -3747711.247),   # Sydney Opera House
+    (-0.1807, -78.4678, 17, 781861.457, -19992.433),      # Quito
+    (78.2232, 15.6267, 33, 514278.715, 8683355.469),      # Longyearbyen
+    (10.0, -176.9999, 1, 500010.960, 1105412.491),        # 3 degrees from a zone's middle
+]
+worst = max(math.hypot(g.utm(la, lo)[0] - e, g.utm(la, lo)[1] - n) for la, lo, _, e, n in PROJ)
+check(worst < 0.001 and all(g.utm(la, lo)[2] == z for la, lo, z, _, _ in PROJ),
+      f"UTM matches PROJ at 7 places round the world (worst {worst * 1000:.3f} mm)")
+random.seed(11)
+pts = [(random.uniform(-80, 84), random.uniform(-180, 180)) for _ in range(5000)]
+back = max(max(abs(a - la), abs(((b - lo + 180) % 360) - 180)) for la, lo in pts for a, b in [g.from_mc(*g.to_mc(la, lo))])
+check(back < 1e-9, f"to Minecraft and back, 5000 places: worst {back:.1e} degrees")
+check(all(abs(v) < 29_999_984 for la, lo in pts for v in g.to_mc(la, lo)), "all of UTM fits inside the world border")
+check(all(int(math.floor(g.to_mc(la, lo)[0] / g.ZONE_WIDTH)) + 31 == g.zone_of(lo) for la, lo in pts),
+      "each zone has its own million blocks of X")
+check(g.ZONE_WIDTH % g.CELL == 0 and 30_000_000 % g.CELL == 0 and g.CELL % 16 == 0,
+      "cells line up with chunks and never cross into the next zone")
+x, z = g.to_mc(48.8584, 2.2945)
+cell = g.cell_of(x, z)
+cx, cz = g.cell_origin(cell)
+check(cx <= x < cx + g.CELL and cz <= z < cz + g.CELL and g.cell_id(cell) == "c560_m6765",
+      f"the Eiffel Tower is in cell {g.cell_id(cell)}, X {x:.0f}, Z {z:.0f}")
+la, lo = g.cell_centre(cell)
+check(abs(g.to_mc(la, lo)[0] - (cx + 400)) < 1e-3 and abs(g.to_mc(la, lo)[1] - (cz + 400)) < 1e-3,
+      f"a cell's middle is ({la:.5f}, {lo:.5f})")
+try:
+    g.to_mc(85, 0)
+    check(False, "the poles are refused")
+except ValueError:
+    check(True, "the poles are refused (UTM stops at 84 N and 80 S)")
+
+
+# ------------------------------------------------------------------ what earth.py hears in the console
+import earth  # noqa: E402
+
+def heard(line):
+    m = earth.CHAT.search(line) or earth.SAID.search(line)
+    return (m.group(1), m.group(2), m.group(3).strip(), "chat" if m.re is earth.CHAT else "say") if m else None
+
+P = "[21:40:01] [Server thread/INFO]: "
+for line, want in ((P + "<Ali> !go Eiffel Tower", ("Ali", "go", "Eiffel Tower", "chat")),
+                   (P + "[Not Secure] <Ali> !go 48.8584, 2.2945", ("Ali", "go", "48.8584, 2.2945", "chat")),
+                   (P + "[Armor Stand] !go Monaco", ("Armor Stand", "go", "Monaco", "say")),
+                   (P + "<Ali> !where", ("Ali", "where", "", "chat")),
+                   (P + "<Ali> !gopher", None), (P + "<Ali> going home", None), (P + "<Ali> I said !go Paris", None)):
+    check(heard(line) == want, f"heard {line[len(P):]!r} as {heard(line)}")
+check(earth.LATLON.match("48.8584, 2.2945") and earth.LATLON.match("-33.85,151.21") and not earth.LATLON.match("Paris 2"),
+      "a latitude and longitude is told from a place name")
+
+
+# ------------------------------------------------------------------ structure files = the Java world
+def read_structures(folder, meta):
+    """{(x, y, z) from the build's north-west corner and the bottom layer: (name, props)} and the signs' text."""
+    out, signs = {}, {}
+    for t in meta["tiles"]:
+        nbt = nbtlib.load(Path(folder) / "structure" / f"{t['name']}.nbt")
+        pal = [(str(p["Name"]), tuple(sorted((str(k), str(v)) for k, v in p.get("Properties", {}).items()
+                                             if str(k) in load_world.KEEP_PROPS)))      # what the world reader keeps
+               for p in nbt["palette"]]
+        sx, sy, sz = (int(v) for v in nbt["size"])
+        assert (sx, sz, sy) == (t["w"], t["d"], t["h"]), (t, sx, sy, sz)
+        for b in nbt["blocks"]:
+            x, y, z = (int(v) for v in b["pos"])
+            out[(t["x"] + x, y, t["z"] + z)] = pal[int(b["state"])]
+            if "nbt" in b:
+                signs[(t["x"] + x, y, t["z"] + z)] = [json.loads(str(b["nbt"][f"Text{i}"]))["text"] for i in range(1, 5)]
+    return out, signs
+
+
+import load_world  # noqa: E402
+
+osm = sys.argv[1]
+with tempfile.TemporaryDirectory(prefix="place2mc-earth-") as tmp:
+    tmp = Path(tmp)
+    common = ["--osm-file", osm, "--center=43.7384,7.4246", "--radius", "200", "--flat", "--no-overture"]
+    a = subprocess.run([sys.executable, str(HERE / "place2mc.py"), *common, "--structures", str(tmp / "s"),
+                        "--new-world", "Monaco"], text=True, capture_output=True)
+    b = subprocess.run([sys.executable, str(HERE / "place2mc.py"), *common, "--edition", "java", "--saves", str(tmp),
+                        "--new-world", "Monaco"], text=True, capture_output=True)
+    check(a.returncode == 0 and b.returncode == 0, "Monaco builds as structure files and as a Java world"
+          + ("" if a.returncode == 0 and b.returncode == 0 else (a.stderr + b.stderr)[-600:]))
+    meta = json.loads((tmp / "s" / "place.json").read_text(encoding="utf-8"))
+    size = meta["size"][0]
+    check(meta["tile"] == 80 and len(meta["tiles"]) == (-(-size // 80)) ** 2 and meta["y_min"] == -64,
+          f"place.json: {len(meta['tiles'])} tiles of 80 x 80 for {size} x {size}, spawn {meta['spawn']}")
+    stand = np.load(tmp / "s" / "stand.npy")
+    check(stand.shape == (size, size) and (stand >= 0).mean() > 0.2, f"stand.npy: room to stand on {(stand >= 0).mean():.0%} of it")
+    raw = gzip.decompress((tmp / "s" / "structure" / "t0_0.nbt").read_bytes())
+    check(raw[:3] == b"\x0a\x00\x00" and int(nbtlib.load(tmp / "s" / "structure" / "t0_0.nbt")["DataVersion"]) == 2975,
+          "a structure file is gzip NBT with DataVersion 2975 (upgraded on load, like the chunks)")
+    blocks, signs = read_structures(tmp / "s", meta)
+
+    names, vol, (x0, y0, z0) = load_world.load(tmp / "Monaco")
+    origin = (-size // 2, -64, -size // 2)
+    nz = np.argwhere(vol != names.index(("minecraft:air", ())))
+    world = {(int(x) + x0 - origin[0], int(y) + y0 - origin[1], int(z) + z0 - origin[2]): names[vol[y, z, x]]
+             for y, z, x in nz}
+    world = {k: v for k, v in world.items() if 0 <= k[0] < size and 0 <= k[2] < size}
+    same = sum(1 for k, v in world.items() if blocks.get(k) == v)
+    check(len(blocks) == len(world) and same == len(world),
+          f"every block is the same as in the Java world: {same:,} of {len(world):,} (structure files: {len(blocks):,})")
+    world_text = {}
+    for root in load_world.chunks_of(tmp / "Monaco"):
+        for be in root.get("block_entities", []):
+            if str(be.get("id")) == "minecraft:sign":
+                k = (int(be["x"]) - origin[0], int(be["y"]) - origin[1], int(be["z"]) - origin[2])
+                world_text[k] = [json.loads(str(be[f"Text{i}"]))["text"] for i in range(1, 5)]
+    check(signs == world_text and len(signs) > 0, f"every sign has the same text: {len(signs)} signs")
+
+print(f"\n{len(fails)} failed" if fails else "\nall Earth checks pass")
+sys.exit(1 if fails else 0)

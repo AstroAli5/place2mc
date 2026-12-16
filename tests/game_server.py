@@ -13,92 +13,23 @@ oldest version the worlds are for (1.21.4) and the newest release.
 
 The server only runs with --accept-eula, which writes eula=true: the repository owner accepted the Minecraft EULA
 (https://aka.ms/MinecraftEULA) for this test server. Nothing from the game is kept in the repository."""
-import hashlib
-import json
-import os
-import queue
 import re
 import shutil
-import subprocess
 import sys
-import threading
 import time
-import urllib.request
 from pathlib import Path
 
-MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import mcserver  # noqa: E402
+
 TAG = "gotest"
 STAND = f"@e[type=minecraft:armor_stand,tag={TAG},limit=1]"
 
 
-def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "place2mc-game-test"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
-
-
 def fetch(version, out):
-    manifest = json.loads(get(MANIFEST))
-    vid = manifest["latest"]["release"] if version == "latest" else version
-    entry = next(v for v in manifest["versions"] if v["id"] == vid)
-    meta = json.loads(get(entry["url"]))
-    server = meta["downloads"]["server"]
-    jar = get(server["url"])
-    if hashlib.sha1(jar).hexdigest() != server["sha1"]:
-        sys.exit(f"server.jar for {vid}: SHA-1 does not match Mojang's")
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "server.jar").write_bytes(jar)
-    (out / "version.txt").write_text(vid)
-    print(f"java={meta.get('javaVersion', {}).get('majorVersion', 21)}")
+    vid, java = mcserver.fetch(version, out)
+    print(f"java={java}")
     print(f"version={vid}")
-
-
-class Server:
-    """The server as a child process: lines from its console go to a queue; commands go to its input."""
-
-    def __init__(self, jar, run_dir):
-        self.lines, self.log = queue.Queue(), []
-        cmd = os.environ.get("PLACE2MC_SERVER_CMD", "").split() or ["java", "-Xmx3G", "-jar", str(jar), "nogui"]
-        self.proc = subprocess.Popen(cmd, cwd=run_dir, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                     encoding="utf-8", errors="replace")
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self):
-        for line in self.proc.stdout:
-            line = line.rstrip("\n")
-            self.log.append(line)
-            self.lines.put(line)
-        self.lines.put(None)
-
-    def wait_for(self, pattern, timeout):
-        """The first console line matching pattern (a regex), or None after timeout seconds or if the server stops."""
-        end = time.time() + timeout
-        while time.time() < end:
-            try:
-                line = self.lines.get(timeout=max(0.1, end - time.time()))
-            except queue.Empty:
-                break
-            if line is None:
-                return None
-            m = re.search(pattern, line)
-            if m:
-                return m
-        return None
-
-    def run(self, command, pattern, timeout=30):
-        self.proc.stdin.write(command + "\n")
-        self.proc.stdin.flush()
-        return self.wait_for(pattern, timeout)
-
-    def stop(self):
-        try:
-            self.proc.stdin.write("stop\n")
-            self.proc.stdin.flush()
-            self.proc.wait(timeout=120)
-        except Exception:
-            self.proc.kill()
 
 
 def expected(world):
@@ -129,7 +60,7 @@ def check(dir_, world, fails):
         if not cond:
             fails.append(f"[{vid}, {world.name}] {what}")
 
-    server = Server((dir_ / "server.jar").resolve(), run_dir)
+    server = mcserver.Server((dir_ / "server.jar").resolve(), run_dir)
     try:
         done = server.wait_for(r"Done \(", 600)
         ok(done is not None, "the server starts with the world")
@@ -164,7 +95,7 @@ def check(dir_, world, fails):
             here = (int(x // 1), int(z // 1))
             server.run(f"forceload add {here[0]} {here[1]}", r"(?i)force ?load|forceloaded|already")
             time.sleep(0.3)                          # the chunk loads before the stand arrives
-            server.proc.stdin.write(f"execute as {STAND} run function go:{name}\n")
+            server.send(f"execute as {STAND} run function go:{name}")
             pos = server.run(f"data get entity {STAND} Pos",
                              r"entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]")
             rot = server.run(f"data get entity {STAND} Rotation", r"entity data: \[(-?[\d.E-]+)f, (-?[\d.E-]+)f\]")
@@ -183,7 +114,7 @@ def check(dir_, world, fails):
             prev = here                              # the stand's chunk stays loaded until it has left
         ok(not wrong, f"every place: the game puts you where /function go says, facing its way, on solid ground "
                       f"({len(want) - 1} places)" + ("; " + " | ".join(wrong[:5]) if wrong else ""))
-        server.proc.stdin.write(f"execute as {STAND} run function go:start\n")
+        server.send(f"execute as {STAND} run function go:start")
         pos = server.run(f"data get entity {STAND} Pos", r"entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]")
         ok(pos is not None and tuple(float(v) for v in pos.groups()) == (sx, sy, sz), "/function go:start brings you back")
         errors = [l for l in server.log if re.search(r"Unknown function|Unknown or incomplete command|Incorrect argument", l)]

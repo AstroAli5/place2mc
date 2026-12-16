@@ -1,0 +1,207 @@
+"""place2mc Earth in the real game: earth.py runs Mojang's server, someone asks for places, the game says where
+they ended up and what is there.
+
+Checks: the server starts with the Earth world and its go pack; /function go:to {q:"43.7384,7.4246"} (Monaco, from
+a saved map) builds that cell while the server runs and the asker lands at the spot; the game reports them there,
+on solid ground; blocks sampled from the cell's structure files are in the world, in their places; a second spot
+in the same cell is instant (nothing built again); a place by name from the live map (with --live) is built too.
+
+    python tests/earth_game.py FOLDER OSM_FILE [--live "Tahrir Square"]
+    FOLDER: made by `earth.py setup FOLDER --accept-eula --offline` (the server already downloaded)"""
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import nbtlib
+
+HERE = Path(__file__).resolve().parent.parent
+folder, osm = Path(sys.argv[1]), sys.argv[2]
+live = sys.argv[sys.argv.index("--live") + 1] if "--live" in sys.argv else None
+STAND = "@e[type=minecraft:armor_stand,tag=gotest,limit=1]"
+POS = r"entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]"
+fails, log, cond = [], [], threading.Condition()
+
+
+def check(ok, what):
+    print(("  ok    " if ok else "  FAIL  ") + what, flush=True)
+    if not ok:
+        fails.append(what)
+
+
+proc, reading = None, None
+
+
+def start(extra):
+    """Start earth.py run; extra: PLACE2MC_EXTRA for its builds ("" = the live map)."""
+    global proc, reading
+    env = {**os.environ, "PLACE2MC_EXTRA": extra}
+    log.clear()
+    proc = subprocess.Popen([sys.executable, str(HERE / "earth.py"), "run", str(folder)], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env,
+                            encoding="utf-8", errors="replace")
+
+    def reader(p=proc):
+        for line in p.stdout:
+            with cond:
+                log.append(line.rstrip("\n"))
+                cond.notify_all()
+        with cond:
+            log.append(None)
+            cond.notify_all()
+
+    reading = threading.Thread(target=reader, daemon=True)
+    reading.start()
+    return wait(r"place2mc: ready", 900)
+
+
+def stop():
+    try:
+        send("stop")
+        proc.wait(timeout=120)
+    except Exception:
+        proc.kill()
+    reading.join(timeout=30)                       # its last line is in before the next run clears the log
+
+
+def wait(pattern, timeout, start=0):
+    end, i = time.time() + timeout, start
+    with cond:
+        while True:
+            while i < len(log):
+                line = log[i]
+                i += 1
+                if line is None:
+                    return None
+                m = re.search(pattern, line)
+                if m:
+                    return m
+            if time.time() >= end:
+                return None
+            cond.wait(max(0.1, end - time.time()))
+
+
+def send(cmd):
+    proc.stdin.write(cmd + "\n")
+    proc.stdin.flush()
+
+
+def ask(cmd, pattern, timeout=30):
+    start = len(log)
+    send(cmd)
+    return wait(pattern, timeout, start)
+
+
+def go(query, timeout):
+    at = len(log)
+    send(f'execute as {STAND} run function go:to {{q:"{query}"}}')
+    return wait(r"place2mc: (?:@e\S+ went to (.+) \(([-\d.]+), ([-\d.]+)\): (\S+) (\S+) (\S+) in (\S+)|(.+could not.+))",
+                timeout, at), at
+
+
+def stand_at():
+    m = ask(f"data get entity {STAND} Pos", POS)
+    return tuple(float(v) for v in m.groups()) if m else None
+
+
+try:
+    ready = start(f"--osm-file {osm} --flat --no-overture")
+    check(ready is not None, "the Earth server starts")
+    if ready is None:
+        print("\n".join(l for l in log[-60:] if l))
+        sys.exit(1)
+    errors = [l for l in log if l and re.search(r"/ERROR\]", l)]
+    check(not errors, "the game reads the Earth world with no errors" + (": " + " | ".join(e[-160:] for e in errors[:3]) if errors else ""))
+    m = ask("datapack list enabled", r"data pack(?:\(s\)|s)? enabled: (.*)")
+    check(bool(m) and "file/place2mc_earth" in m.group(1), f"the Earth pack is on: {m.group(1) if m else 'no answer'}")
+    ask("forceload add 0 0", r"(?i)marked|force ?load")
+    time.sleep(1)
+    m = ask('summon minecraft:armor_stand 0.5 64 0.5 {Tags:["gotest"],NoGravity:1b,Invulnerable:1b}', r"Summoned new")
+    check(m is not None, "someone is in the lobby (a test armour stand)")
+
+    t = time.time()
+    m, at = go("43.7384,7.4246", 900)
+    built = wait(r"place2mc: built (\S+) .*: (\d+) parts in (\d+) s", 1, at)
+    check(m is not None and m.group(1) is not None,
+          f"!go 43.7384,7.4246 builds Monaco's cell in the running game and takes them there ({time.time() - t:.0f} s"
+          + (f", {built.group(2)} parts, placed in {built.group(3)} s)" if built else ")") + ("" if m and m.group(1) else f": {m.group(0) if m else 'no answer'}"))
+    if m and m.group(1):
+        x, y, z, cid = float(m.group(4)), float(m.group(5)), float(m.group(6)), m.group(7)
+        ask(f"forceload add {int(x // 1)} {int(z // 1)}", r"(?i)marked|force ?load")
+        time.sleep(1)
+        at = stand_at()
+        check(at == (x, y, z), f"the game has them at {at}, where earth.py said: {(x, y, z)} in {cid}")
+        sys.path.insert(0, str(HERE))
+        import earthgrid
+        lat, lon = earthgrid.from_mc(x, z)
+        check(abs(lat - 43.7384) < 0.002 and abs(lon - 7.4246) < 0.003,
+              f"that spot is on Earth at {lat:.5f}, {lon:.5f}, near the place asked for (43.7384, 7.4246)")
+        below = ask(f"execute if block {int(x // 1)} {int(y) - 1} {int(z // 1)} #minecraft:replaceable", r"Test (passed|failed)")
+        check(below is not None and below.group(1) == "failed", "they stand on something solid")
+
+        meta = json.loads((folder / "cells" / cid / "place.json").read_text(encoding="utf-8"))
+        state = json.loads((folder / "earth.json").read_text(encoding="utf-8"))
+        ox, oz = state["cells"][cid]["origin"]
+        random.seed(5)
+        samples, wrong = [], []
+        for tl in random.sample(meta["tiles"], min(8, len(meta["tiles"]))):
+            nbt = nbtlib.load(folder / "cells" / cid / "structure" / f"{tl['name']}.nbt")
+            pal = nbt["palette"]
+            for b in random.sample(list(nbt["blocks"]), min(6, len(nbt["blocks"]))):
+                px, py, pz = (int(v) for v in b["pos"])
+                name = str(pal[int(b["state"])]["Name"])
+                samples.append((ox + tl["x"] + px, meta["y_min"] + py, oz + tl["z"] + pz, name))
+        for bx, by, bz, name in samples:
+            ask(f"forceload add {bx} {bz}", r"(?i)marked|force ?load")
+        time.sleep(2)
+        renamed = []
+        for bx, by, bz, name in samples:
+            r = ask(f"execute if block {bx} {by} {bz} {name}", r"Test (passed|failed)")
+            if r and r.group(1) == "passed":
+                continue
+            r2 = ask(f"execute unless block {bx} {by} {bz} minecraft:air", r"Test (passed|failed)")
+            if r2 and r2.group(1) == "passed":
+                renamed.append(name)                                   # something is there: a name this version changed
+            else:
+                wrong.append(f"{name} at {bx} {by} {bz}: {r2.group(0) if r2 else 'no answer'}")
+        check(not wrong and len(samples) >= 20 and len(renamed) <= len(samples) // 10,
+              f"{len(samples)} blocks from the structure files are in the world, in place"
+              + (f" ({len(renamed)} under a newer name: {sorted(set(renamed))})" if renamed else "")
+              + (f"; missing: {wrong[:4]}" if wrong else ""))
+
+        t = time.time()
+        m2, at2 = go("43.7392,7.4258", 120)
+        again = wait(r"place2mc: built", 1, at2)
+        check(m2 is not None and m2.group(1) is not None and again is None and time.time() - t < 60,
+              f"another spot in the same cell is instant, nothing built again ({time.time() - t:.1f} s)")
+
+    stop()
+    ready = start("")
+    check(ready is not None, "the server starts again, now with the live map")
+    ask("forceload add 0 0", r"(?i)marked|force ?load")
+    time.sleep(1)
+    ask('summon minecraft:armor_stand 0.5 64 0.5 {Tags:["gotest"],NoGravity:1b,Invulnerable:1b}', r"Summoned new")
+    t = time.time()
+    m3, at3 = go("43.7384,7.4246", 120)
+    check(m3 is not None and m3.group(1) is not None and wait(r"place2mc: built", 1, at3) is None,
+          f"after the restart Monaco is still built: going back is instant ({time.time() - t:.1f} s)")
+    if live:
+        env_note = "the live map"
+        t = time.time()
+        m, at = go(live, 900)
+        ok = m is not None and m.group(1) is not None
+        if not ok and m is not None and "download" in m.group(0):
+            print(f"::warning::{live}: {m.group(0)[-200:]}")
+        check(ok, f"!go {live} by name, from {env_note}: " + (f"{m.group(1)} at {m.group(4)} {m.group(5)} {m.group(6)}"
+              if ok else (m.group(0)[-300:] if m else "no answer")) + f" ({time.time() - t:.0f} s)")
+finally:
+    if proc and proc.poll() is None:
+        stop()
+
+print(f"\n{len(fails)} failed" if fails else "\nall Earth game checks pass")
+sys.exit(1 if fails else 0)

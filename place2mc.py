@@ -4250,6 +4250,75 @@ def write_world(vol, world_dir, biomes=None, signs=()):
     return len(regions), sum(len(c) for c in regions.values())
 
 
+# --------------------------------------------------------------------------- structure files (place2mc Earth)
+
+STRUCTURE_TILE = 80          # blocks a side of one structure file: 5 x 5 chunks, so placing one keeps 25 loaded
+
+
+def _structure_blocks(sub, top, skip=()):
+    """The blocks list of one structure file, packed with numpy: every block that is not air in sub ([y, z, x],
+    layers below top), as {pos: [x, y, z], state} compounds of 36 bytes each, the same layout for all. Returns
+    (block numbers of the palette, raw list elements, count). skip: (y, z, x) left out (written with their text)."""
+    ys, zs, xs = np.nonzero(sub[:top] != AIR)
+    if skip:
+        flat = (ys * sub.shape[1] + zs) * sub.shape[2] + xs
+        drop = np.array([(y * sub.shape[1] + z) * sub.shape[2] + x for y, z, x in skip])
+        keep = ~np.isin(flat, drop)
+        ys, zs, xs = ys[keep], zs[keep], xs[keep]
+    ids = sub[ys, zs, xs]
+    used, state = np.unique(ids, return_inverse=True)
+    n = len(ys)
+    rec = np.zeros((n, 36), np.uint8)
+    rec[:, :11] = np.frombuffer(b"\x09" + _name("pos") + b"\x03" + struct.pack(">i", 3), np.uint8)
+    rec[:, 11:23] = np.stack([xs, ys, zs], axis=1).astype(">i4").view(np.uint8).reshape(n, 12)
+    rec[:, 23:31] = np.frombuffer(b"\x03" + _name("state"), np.uint8)
+    rec[:, 31:35] = state.astype(">i4").view(np.uint8).reshape(n, 4)
+    return used, rec.tobytes(), n
+
+
+def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE):
+    """The built area as structure files (the format a structure block saves), tile x tile blocks each, for /place
+    template in a running world: folder/<name>.nbt for every tile that is not empty. Their blocks keep the chunk
+    files' DataVersion (1.18.2), so newer versions upgrade them as they do the chunks. Sign text goes in each sign's
+    block entity; beds get theirs from the game. Returns the tiles: name, x, z (from the north-west corner), w, d, h."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    texts = {(int(y), int(z), int(x)): (lines, colour) for y, z, x, _, lines, colour in signs}
+    tiles = []
+    for z0 in range(0, vol.shape[1], tile):
+        for x0 in range(0, vol.shape[2], tile):
+            sub = vol[:, z0:z0 + tile, x0:x0 + tile]
+            layers = np.flatnonzero(sub.reshape(sub.shape[0], -1).any(axis=1))
+            if not len(layers):
+                continue
+            top = int(layers[-1]) + 1
+            mine = {(y, z - z0, x - x0): t for (y, z, x), t in texts.items()
+                    if z0 <= z < z0 + tile and x0 <= x < x0 + tile and y < top}
+            used, raw, n = _structure_blocks(sub, top, skip=tuple(mine))
+            index = {int(b): i for i, b in enumerate(used)}
+            extra = []
+            for (y, z, x), (lines, colour) in mine.items():
+                b = int(sub[y, z, x])
+                if b not in index:
+                    index[b] = len(index)
+                    used = np.append(used, b)
+                be = nbt_string("id", "minecraft:sign") + b"".join(
+                    nbt_string(f"Text{i + 1}", json.dumps({"text": line}, ensure_ascii=False)) for i, line in enumerate(lines[:4]))
+                be += nbt_string("Color", colour) + nbt_byte("GlowingText", 0)
+                extra.append(nbt_list("pos", 3, [struct.pack(">i", v) for v in (x, y, z)]) + nbt_int("state", index[b])
+                             + nbt_compound("nbt", be) + b"\x00")
+            body = (nbt_int("DataVersion", DATA_VERSION)
+                    + nbt_list("size", 3, [struct.pack(">i", v) for v in (sub.shape[2], top, sub.shape[1])])
+                    + nbt_list("palette", 10, [palette_entry(int(b)) for b in used])
+                    + b"\x09" + _name("blocks") + b"\x0a" + struct.pack(">i", n + len(extra)) + raw + b"".join(extra)
+                    + nbt_list("entities", 0, []))
+            name = f"t{x0 // tile}_{z0 // tile}"
+            with open(folder / f"{name}.nbt", "wb") as fh:
+                fh.write(gzip.compress(nbt_compound("", body), 6, mtime=0))
+            tiles.append({"name": name, "x": x0, "z": z0, "w": int(sub.shape[2]), "d": int(sub.shape[1]), "h": top})
+    return tiles
+
+
 # --------------------------------------------------------------------------- ready-to-play worlds
 
 LEVEL_DATA_VERSION = 4189      # level.dat in the format Minecraft 1.21.4 saves it; newer versions upgrade it on load
@@ -4471,6 +4540,9 @@ def main():
     ap.add_argument("--plain-pictures", action="store_true",
                     help="draw the --screenshots pictures in the game's plain noon light, without sun and shadows (faster)")
     ap.add_argument("--no-walk", action="store_true", help="do not make the walk-through page")
+    ap.add_argument("--structures", metavar="FOLDER",
+                    help="only write the built area as structure files in FOLDER, with place.json and stand.npy: "
+                         "for place2mc Earth (earth.py), which places them in a running world")
     ap.add_argument("--walk-only", metavar="FOLDER",
                     help="only make the walk-through page (and the preview picture) in FOLDER: no Minecraft world. "
                          "Quicker; the place2mc app uses it for /go to anywhere")
@@ -4503,7 +4575,7 @@ def main():
         args.place = input("Which place? (for example: Needham, Massachusetts) ").strip()
     file_label = (Path(args.osm_file).name.split(".")[0].replace("_", " ").replace("-", " ").title()
                   if args.osm_file else None)                    # monaco.osm -> "Monaco"
-    if not args.world and not args.preview_only and not args.walk_only:
+    if not args.world and not args.preview_only and not args.walk_only and not args.structures:
         saves = Path(args.saves) if args.saves else saves_folder()
         if args.edition == "bedrock" or (saves is None and args.edition == "both"):
             saves = Path(args.saves) if args.saves else Path.home() / "place2mc worlds"   # the .mcworld goes here
@@ -4590,7 +4662,7 @@ def main():
     print("Added " + ", ".join(f"{v} {k}" for k, v in build_volume.stats.items()) + ".")
     print(f"Tallest point: y={Y_MIN + int(np.flatnonzero(vol.reshape(vol.shape[0], -1).any(axis=1))[-1])}")
 
-    out_dir = Path(args.walk_only or args.world or ".")
+    out_dir = Path(args.structures or args.walk_only or args.world or ".")
     if args.world and not args.creating and not (out_dir / "level.dat").exists() and not args.force:
         sys.exit(f"{out_dir} does not look like a Minecraft world (no level.dat). Create the world in Minecraft first, "
                  "or leave out --world to get a new ready-to-play world.")
@@ -4622,7 +4694,7 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parent))          # autumn.py sits next to this file
     import autumn
     autumn_now = {"autumn": True, "summer": False}.get(args.season, autumn.autumn_amount(lat, climate=climate["code"]) >= 0.5)
-    if autumn_now and args.edition in ("java", "both") and not args.walk_only:
+    if autumn_now and args.edition in ("java", "both") and not args.walk_only and not args.structures:
         pack = autumn.java_pack(out_dir / f"Autumn leaves for {world_name} (Java resource pack).zip", world_name)
         print(f"Autumn leaves: {pack} (Java: Options > Resource Packs > Open Pack Folder, put it there, turn it on)")
     # /go: where each named place takes you, for the walk-through and for the game worlds' /function go
@@ -4630,6 +4702,18 @@ def main():
     go = go_places(vol, ground, build_volume.surface, labels, getattr(build_volume, "doors", {}))
     import gopack                                                     # gopack.py sits next to this file
     go_game = gopack.places(go, ground.shape[0], Y_MIN, gopack.aliases_from(elements))
+    if args.structures:                       # place2mc Earth: the area as structure files, and what earth.py needs
+        tiles = write_structures(vol, out_dir / "structure", getattr(build_volume, "signs", ()))
+        standable, feet = standable_ground(vol, ground, build_volume.surface)
+        np.save(out_dir / "stand.npy", np.where(standable, feet, -1).astype(np.int16))
+        meta = {"name": label, "lat": lat, "lon": lon, "size": [int(vol.shape[2]), int(vol.shape[1])],
+                "y_min": Y_MIN, "tile": STRUCTURE_TILE, "tiles": tiles,
+                "spawn": [int(v) for v in spawn], "climate": climate["code"],
+                "go": [[n, k, int(x), int(y), int(z), int(b)] for n, k, x, y, z, b in go]}
+        (out_dir / "place.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        print(f"Structures: {len(tiles)} files in {out_dir / 'structure'}")
+        print(f"STRUCTURES: {out_dir.resolve()}")
+        return
     if not args.no_walk or args.walk_only:
         sys.path.insert(0, str(Path(__file__).resolve().parent))      # walkdata.py and mcrender.py sit next to this file
         import walkdata
