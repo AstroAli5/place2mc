@@ -136,11 +136,14 @@ def check(dir_, world, fails):
         if done is None:
             print("\n".join(server.log[-60:]))
             return
-        trouble = [l for l in server.log if re.search(r"/(ERROR|WARN)\]", l) and re.search(r"(?i)place2mc|go:|function", l)]
+        errors = [l.split("]: ", 1)[-1][:160] for l in server.log if re.search(r"/ERROR\]", l)]
+        ok(not errors, "the game reads the world with no errors at all" + (": " + " | ".join(errors[:3]) if errors else ""))
+        trouble = [l.split("]: ", 1)[-1][:160] for l in server.log
+                   if re.search(r"/WARN\]", l) and re.search(r"(?i)place2mc|go:|function", l)]
         warned = [l for l in server.log if re.search(r"/(ERROR|WARN)\]", l)]
         if warned:                                  # for the record: everything the server warned about
-            print("  (server warnings: " + " | ".join(w.split("]: ", 1)[-1] for w in warned[:8]) + ")")
-        ok(not trouble, "no data pack or function errors while loading" + (": " + " | ".join(trouble[:4]) if trouble else ""))
+            print("  (server warnings: " + " | ".join(w.split("]: ", 1)[-1][:120] for w in warned[:8]) + ")")
+        ok(not trouble, "no warnings about the go pack or its functions" + (": " + " | ".join(trouble[:4]) if trouble else ""))
         m = server.run("datapack list enabled", r"data pack(?:\(s\)|s)? enabled: (.*)")
         ok(bool(m) and "file/place2mc_go" in m.group(1), f"the go pack is on: {m.group(1) if m else 'no answer'}")
 

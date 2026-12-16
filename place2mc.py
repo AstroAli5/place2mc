@@ -4397,6 +4397,9 @@ def write_level_dat(world_dir, name, spawn, seed=None, datapacks=()):
         + nbt_double("BorderSizeLerpTarget", 59999968.0) + nbt_long("BorderSizeLerpTime", 0)
         + nbt_int("WanderingTraderSpawnDelay", 24000) + nbt_int("WanderingTraderSpawnChance", 25)
         + nbt_compound("CustomBossEvents", b"") + nbt_list("ScheduledEvents", 0, [])
+        # the End's dragon fight as a new world has it (1.21.4 reports "key missing: DragonFight" without it)
+        + nbt_compound("DragonFight", nbt_byte("NeedsStateScanning", 1) + nbt_byte("DragonKilled", 0)
+                       + nbt_byte("PreviouslyKilled", 0) + nbt_byte("IsRespawning", 0))
     )
     Path(world_dir).mkdir(parents=True, exist_ok=True)
     with gzip.open(Path(world_dir) / "level.dat", "wb") as fh:
