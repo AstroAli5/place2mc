@@ -59,10 +59,13 @@ The repository publishes itself: a globe of places at `https://<user>.github.io/
 
 1. Fork the repository on GitHub.
 2. Settings > Pages > Source: **GitHub Actions**.
-3. For the online rooms (optional, free): make a Cloudflare account; create an API token from the
-   "Edit Cloudflare Workers" template; in the fork's Settings > Secrets and variables > Actions add
-   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The person types these themselves: never ask for a token or
-   password in a chat.
+3. For the online rooms (optional, free), with no token to handle: change `SITE_URL` and `ALLOWED_ORIGINS` in
+   `worker/wrangler.jsonc` to the fork's own site; make a Cloudflare account (GitHub sign-in works); Workers &
+   Pages > Create > Connect GitHub, only this repository, Advanced settings > Path `/worker`, Preview builds off,
+   Deploy; then add the repository variable `ROOMS_URL` = the `https://place2mc.<subdomain>.workers.dev` address it
+   shows. Granting the GitHub app and confirming with a passkey are the person's own clicks. (Alternative: the
+   secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, which the person types themselves: never ask for a
+   token or password in a chat.)
 4. Actions > Site > Run workflow. The first run makes the first places (listed in `.github/workflows/site.yml`,
    step "The first places": change them to the places you want) and publishes the site. After that it runs every
    3 hours and makes the places people ask for with + on the globe (at most 25 a day).

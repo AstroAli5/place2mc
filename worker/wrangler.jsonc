@@ -1,11 +1,14 @@
-// The place2mc rooms on Cloudflare (free plan). Deployed by .github/workflows/site.yml, or by hand:
-//   cd worker && npx wrangler deploy
+// The place2mc rooms on Cloudflare (free plan). Deployed by Cloudflare itself when the repository is connected
+// (Workers & Pages > Create > Connect GitHub, path /worker: see README), by .github/workflows/site.yml when the
+// Cloudflare secrets are set, or by hand: cd worker && npx wrangler deploy
 // SITE_URL: the public site (its places.json says which places exist). ALLOWED_ORIGINS: the pages that may connect.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "place2mc",
   "main": "index.js",
   "compatibility_date": "2026-12-01",
+  "workers_dev": true,          // the rooms live at https://place2mc.<your subdomain>.workers.dev
+  "preview_urls": false,        // no extra preview addresses
   "durable_objects": {
     "bindings": [
       { "name": "ROOMS", "class_name": "Room" },

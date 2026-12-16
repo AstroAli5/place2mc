@@ -240,10 +240,17 @@ What keeps it free and friendly:
 
 1. Fork this repository on GitHub.
 2. **Settings > Pages > Source: GitHub Actions**.
-3. For the online rooms (optional, free): make a [Cloudflare](https://dash.cloudflare.com/sign-up) account; in
-   **My Profile > API Tokens**, create a token from the **Edit Cloudflare Workers** template; copy your **Account
-   ID** from the Workers page. In the fork, **Settings > Secrets and variables > Actions**, add the secrets
-   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+3. For the online rooms (optional, free), with no tokens to copy:
+   - In [worker/wrangler.jsonc](worker/wrangler.jsonc), change `SITE_URL` and `ALLOWED_ORIGINS` to your own site's
+     address (`https://<you>.github.io/<repository>/` and `https://<you>.github.io`).
+   - Make a free [Cloudflare](https://dash.cloudflare.com/sign-up) account (signing in with GitHub works).
+   - **Workers & Pages > Create > Connect GitHub**; let it see only this repository; under **Advanced settings**
+     set **Path** to `/worker`; turn **Preview builds** off; **Deploy**. Cloudflare now puts the rooms online, and
+     again on every push. It shows their address: `https://place2mc.<your subdomain>.workers.dev`.
+   - In the fork, **Settings > Secrets and variables > Actions > Variables**, add `ROOMS_URL` with that address.
+
+   (Or, instead: a token from the **Edit Cloudflare Workers** template in **My Profile > API Tokens**, saved as the
+   secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; then the site's workflow puts the rooms online.)
 4. **Actions > Site > Run workflow**. The first run makes the first places (in
    [.github/workflows/site.yml](.github/workflows/site.yml), step "The first places": change them to yours) and
    publishes the site at `https://<you>.github.io/<repository>/`. The places are kept in the `places` branch.

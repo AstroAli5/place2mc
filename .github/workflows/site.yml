@@ -9,8 +9,9 @@
 #   5. the site is written (make_site.py) and published with GitHub Pages
 #
 # Setup, once (see README, "Your own public site"): Settings > Pages > Source: GitHub Actions. For the online rooms,
-# a free Cloudflare account, and in Settings > Secrets and variables > Actions two secrets: CLOUDFLARE_API_TOKEN (a
-# token from the "Edit Cloudflare Workers" template) and CLOUDFLARE_ACCOUNT_ID.
+# a free Cloudflare account with this repository connected (Workers & Pages > Connect GitHub, path /worker) and the
+# repository variable ROOMS_URL set to their address; or the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID,
+# and this workflow puts them online itself.
 name: Site
 
 on:
