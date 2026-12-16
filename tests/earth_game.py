@@ -32,6 +32,9 @@ def check(ok, what):
     print(("  ok    " if ok else "  FAIL  ") + what, flush=True)
     if not ok:
         fails.append(what)
+        print("    the console's last lines:")
+        for line in [l for l in log[-50:] if l]:
+            print("    | " + line[-220:])
 
 
 proc, reading = None, None

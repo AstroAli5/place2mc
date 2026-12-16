@@ -182,11 +182,20 @@ class Earth:
             x0, z0 = ox + tl["x"], oz + tl["z"]
             x1, z1 = x0 + tl["w"] - 1, z0 + tl["d"] - 1
             s.run(f"forceload add {x0} {z0} {x1} {z1}", r"(?i)marked|force ?load", 60)
-            m = s.run(f"place template place2mc:{cid}/{tl['name']} {x0} {meta['y_min']} {z0}",
-                      r"(?i)placed structure|no template|could not|couldn't|not loaded|unable|invalid|unknown|failed", 300)
+            # the game's own message for /place template differs between versions, so rather than read it: the
+            # next command's answer comes once the placing is done, and then one block of the part must be there
+            at = len(s.log)
+            s.send(f"place template place2mc:{cid}/{tl['name']} {x0} {meta['y_min']} {z0}")
+            done = s.run("time query gametime", r"The time is", 600)
+            said = [l for l in s.log[at:] if l and re.search(r"(?i)no template|not loaded|failed|unknown|incorrect|"
+                                                                  r"no palette|no block", l)]
+            bx, by, bz = tl["probe"]
+            there = s.run(f"execute unless block {x0 + bx} {meta['y_min'] + by} {z0 + bz} minecraft:air",
+                          r"Test (passed|failed)", 60)
             s.run(f"forceload remove {x0} {z0} {x1} {z1}", r"(?i)unmarked|force ?load|no longer", 60)
-            if m is None or "placed" not in m.group(0).lower():
-                raise ValueError(f"the game did not place part {tl['name']}: {m.group(0) if m else 'no answer'}")
+            if done is None or said or there is None or there.group(1) != "passed":
+                raise ValueError(f"the game did not place part {tl['name']}: "
+                                 + (said[0].split("]: ", 1)[-1] if said else "no answer" if done is None else "its blocks are not there"))
             if (i + 1) % 10 == 0 and i + 1 < len(tiles):
                 say(s, who, f"Building {name}: {100 * (i + 1) // len(tiles)}%")
         with self.lock:
@@ -216,6 +225,7 @@ class Earth:
                 self.build(cell, lat, lon, who, name)
             except ValueError as exc:
                 say(self.server, who, f"Could not build {name}: {exc}")
+                self.status(f"{who}: could not build {name}: {exc}")
                 return
         spot = spot_in(self.folder, cid, x, z)
         if spot is None:

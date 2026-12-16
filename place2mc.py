@@ -4315,7 +4315,10 @@ def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE):
             name = f"t{x0 // tile}_{z0 // tile}"
             with open(folder / f"{name}.nbt", "wb") as fh:
                 fh.write(gzip.compress(nbt_compound("", body), 6, mtime=0))
-            tiles.append({"name": name, "x": x0, "z": z0, "w": int(sub.shape[2]), "d": int(sub.shape[1]), "h": top})
+            ys, zs, xs = np.nonzero(sub[:top] != AIR)
+            k = int(np.argmax(ys))                                   # its highest block: one to look for once placed
+            tiles.append({"name": name, "x": x0, "z": z0, "w": int(sub.shape[2]), "d": int(sub.shape[1]), "h": top,
+                          "probe": [int(xs[k]), int(ys[k]), int(zs[k])]})
     return tiles
 
 
