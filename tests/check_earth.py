@@ -80,6 +80,8 @@ P = "[21:40:01] [Server thread/INFO]: "
 for line, want in ((P + "<Ali> !go Eiffel Tower", ("Ali", "go", "Eiffel Tower", "chat")),
                    (P + "[Not Secure] <Ali> !go 48.8584, 2.2945", ("Ali", "go", "48.8584, 2.2945", "chat")),
                    (P + "[Armor Stand] !go Monaco", ("Armor Stand", "go", "Monaco", "say")),
+                   (P + "[Not Secure] [Armor Stand] !go 43.7384,7.4246", ("Armor Stand", "go", "43.7384,7.4246", "say")),
+                   (P + "System chat: Running function go:to", None),
                    (P + "<Ali> !where", ("Ali", "where", "", "chat")),
                    (P + "<Ali> !gopher", None), (P + "<Ali> going home", None), (P + "<Ali> I said !go Paris", None)):
     check(heard(line) == want, f"heard {line[len(P):]!r} as {heard(line)}")

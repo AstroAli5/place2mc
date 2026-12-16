@@ -37,7 +37,7 @@ WORLD = "earth"
 PACK = "place2mc_earth"
 EULA = "https://aka.ms/MinecraftEULA"
 CHAT = re.compile(r"\]: (?:\[Not Secure\] )?<([^>]{1,40})> !(go|where|help)\b ?(.*)$")
-SAID = re.compile(r"\]: \[([^\]]{1,40})\] !(go|where|help)\b ?(.*)$")      # /say, as /function go:to does
+SAID = re.compile(r"\]: (?:\[Not Secure\] )?\[([^\]]{1,40})\] !(go|where|help)\b ?(.*)$")   # /say, as go:to does
 JOINED = re.compile(r"\]: ([A-Za-z0-9_]{1,16}) joined the game")
 LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
@@ -81,7 +81,9 @@ def setup(folder, version, accept, offline=False):
     (folder / "eula.txt").write_text(f"# accepted by the person who set up this server ({EULA})\neula=true\n")
     (folder / "server.properties").write_text(
         f"level-name={WORLD}\nmotd=place2mc Earth: type !go and any place\ngamemode=creative\ndifficulty=peaceful\n"
-        f"allow-flight=true\nspawn-protection=0\nenable-command-block=false\nonline-mode={'false' if offline else 'true'}\n")
+        f"allow-flight=true\nspawn-protection=0\nenable-command-block=false\nonline-mode={'false' if offline else 'true'}\n"
+        # newer servers stop when no one is on (1.21.2+): a place still being built when its asker leaves must finish
+        "pause-when-empty-seconds=-1\n")
     world = folder / WORLD
     if not (world / "level.dat").exists():
         import place2mc
