@@ -4066,7 +4066,26 @@ def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None,
     fix_beds(vol)
     hanging = (vol[:-1] == CEILING_LAMP) & (vol[1:] == AIR)        # a hanging lamp needs something to hang from
     vol[:-1][hanging] = AIR
+    build_volume.stats["blocks that would fall, made steady"] = steady(vol)
     return vol, planted
+
+
+FALLS_AS = {SAND: SMOOTH_SANDSTONE, GRAVEL: ANDESITE, ROAD_WORN: ROAD, PAVED_WORN: PAVED}   # look-alikes that stay
+
+
+def steady(vol):
+    """Sand, gravel and concrete powder fall once the game updates them if there is air, water or a plant it can
+    replace under them (a bridge's gravel deck, a road crossing a gap). The game updates every block it puts in with
+    /place template (place2mc Earth), and a world's blocks whenever something next to them changes. So each one with
+    nothing to rest on becomes a look-alike that stays put. Returns how many."""
+    free = np.isin(vol[:-1], (AIR, WATER, SHORT_GRASS, *TALL_GRASS, FERN, DEAD_BUSH, SEAGRASS, *TALL_SEAGRASS,
+                              KELP, KELP_PLANT))
+    count = 0
+    for falls, stays in FALLS_AS.items():
+        loose = (vol[1:] == falls) & free
+        vol[1:][loose] = stays
+        count += int(loose.sum())
+    return count
 
 
 def fix_beds(vol):
@@ -4317,6 +4336,12 @@ def _structure_blocks(sub, top, skip=()):
 
 
 RENAMED = {"minecraft:grass": "minecraft:short_grass"}     # blocks renamed since 1.18.2 (grass: 1.20.3)
+# blocks the game may change soon after placing them (flowing, falling, growing, connecting, or held up by another):
+# not used to check that a structure file went in
+CHANGEABLE = [b for b, (name, _) in enumerate(BLOCKS) if any(w in name for w in (
+    "water", "sand", "gravel", "powder", "kelp", "seagrass", "grass", "fern", "bush", "leaves", "sign", "door", "bed",
+    "rail", "carpet", "lantern", "flower", "dandelion", "poppy", "daisy", "bluet", "cornflower", "torch", "wall",
+    "fence", "pane", "composter"))]
 
 
 def target_entry(block_id, target):
@@ -4403,7 +4428,8 @@ def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE, target=None):
             else:
                 file(name, DATA_VERSION, size, [palette_entry(int(b)) for b in used], n + len(extra), raw + b"".join(extra))
             ys, zs, xs = np.nonzero(sub[:top] != AIR)
-            k = int(np.argmax(ys))                                   # its highest block: one to look for once placed
+            steady_ = ~np.isin(sub[ys, zs, xs], CHANGEABLE)          # not one the game may change once placed
+            k = int(np.argmax(np.where(steady_, ys, -1)))            # the highest of those: to look for once placed
             record.update({"n": int(n + len(extra)), "probe": [int(xs[k]), int(ys[k]), int(zs[k])]})
             tiles.append(record)
     return tiles

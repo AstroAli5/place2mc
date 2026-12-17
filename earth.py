@@ -246,6 +246,20 @@ def save_state(folder, state):
     tmp.replace(state_file(folder))
 
 
+def probe_name(work, tile):
+    """The block a part's check looks for (its probe), from its structure file: for messages."""
+    import gzip
+    try:
+        root = read_nbt(gzip.decompress((Path(work) / "structure" / f"{tile['name']}.nbt").read_bytes()))
+        for b in root["blocks"]:
+            if b["pos"] == tile["probe"]:
+                entry = root["palette"][b["state"]]
+                return entry.get("Name", entry.get("id", "?"))
+    except Exception:
+        pass
+    return "its highest block"
+
+
 def resolve(query):
     """(lat, lon, name) for a query: "lat, lon" or a place name (OpenStreetMap's search)."""
     m = LATLON.match(query)
@@ -357,7 +371,8 @@ class Earth:
             s.run(f"forceload remove {x0} {z0} {x1} {z1}", r"(?i)unmarked|force ?load|no longer", 60)
             if done is None or said or there is None or there.group(1) != "passed":
                 raise ValueError(f"the game did not place part {tl['name']}: "
-                                 + (said[0].split("]: ", 1)[-1] if said else "no answer" if done is None else "its blocks are not there"))
+                                 + (said[0].split("]: ", 1)[-1] if said else "no answer" if done is None else
+                                    f"{probe_name(work, tl)} at {x0 + bx} {meta['y_min'] + by} {z0 + bz} is not there"))
             self.held += tl.get("n", 0)
             if self.held >= RELEASE_BLOCKS:
                 self.release()

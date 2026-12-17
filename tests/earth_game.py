@@ -67,7 +67,7 @@ def check(ok, what):
     if not ok:
         fails.append(what)
         show("the console's last lines", [l for l in log[-50:] if l])
-        if len(fails) == 1:
+        if len(fails) <= 2:
             diagnose()
 
 
@@ -238,13 +238,19 @@ try:
         # the map grows ahead of whoever comes near an edge: the stand, as an explorer, goes near the west edge
         west = earthgrid.cell_id((ox // earthgrid.CELL - 1, oz // earthgrid.CELL))
         at = len(log)
-        ask(f"tp {STAND} {ox + 20} 100 {oz + 400}", r"(?i)teleported")
-        ask(f"tag {STAND} add place2mc_explorer", r"(?i)tag")
+        ask(f"forceload add {ox + 20} {oz + 400}", r"(?i)marked|force ?load")      # where a player would be, loaded
+        for _ in range(40):
+            loaded = ask(f"execute if loaded {ox + 20} 100 {oz + 400}", r"Test (passed|failed)", 10)
+            if loaded and loaded.group(1) == "passed":
+                break
+            time.sleep(0.25)
+        ask(f'summon minecraft:armor_stand {ox + 20} 100 {oz + 400} {{Tags:["place2mc_explorer"],NoGravity:1b,'
+            f'Invulnerable:1b}}', r"Summoned new")                      # someone exploring, near the west edge
         t = time.time()
         grown = wait(rf"place2mc: built {west} ", 900, at)
         took = time.time() - t
         joined = wait(r"place2mc: joined \S+ and \S+ \((?:east|west)\): (\d+) blocks", 60, at)
-        ask(f"tag {STAND} remove place2mc_explorer", r"(?i)tag")
+        ask("kill @e[type=minecraft:armor_stand,tag=place2mc_explorer]", r"(?i)killed|no entity|found")
         state = json.loads((folder / "earth.json").read_text(encoding="utf-8"))
         check(grown is not None and joined is not None and state["cells"].get(west, {}).get("grid") is True,
               f"near the west edge of Monaco's place the map grows by itself: {west} built ({took:.0f} s), "
