@@ -137,7 +137,7 @@ def ask(cmd, pattern, timeout=30):
 def go(query, timeout):
     at = len(log)
     send(f'execute as {STAND} run function go:to {{q:"{query}"}}')
-    return wait(r"place2mc: (?:@e\S+ went to (.+) \(([-\d.]+), ([-\d.]+)\): (\S+) (\S+) (\S+) in (\S+)|(.+could not.+))",
+    return wait(r"place2mc: (?:@e\S+ went to (.+) \(([-\d.]+), ([-\d.]+)\): (\S+) (\S+) (\S+) in (\S+)|(.+(?:could not|\w+Error: ).+))",
                 timeout, at), at
 
 

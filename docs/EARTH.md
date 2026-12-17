@@ -74,8 +74,8 @@ text on the signs, then reads 16 of the part's blocks back before it says the pa
 ## The map grows ahead of you
 
 Every few seconds earth.py looks at where everyone is: players, and entities tagged `place2mc_explorer` (the
-tests' stand-ins for players). Anyone within 128 blocks of the edge of a built cell gets the cell on the other side built,
-without being moved. Once it is in, the barriers along the border between two built cells become water: the
+tests' stand-ins for players). Anyone within 128 blocks of the edge of a built cell gets the cell on the other side
+built, without being moved. Once it is in, the barriers along the border between two built cells become water: the
 sea, rivers and lakes run on. A cell that could not be built (the map servers busy, say) is not tried again for
 ten minutes.
 
@@ -110,8 +110,8 @@ Bedrock Dedicated Server.
   block for block. It also runs the pack's script in Node against a stand-in of Bedrock's scripting module, so the
   script is checked before it reaches the game.
 
-The servers run with the Minecraft EULA and Privacy Policy accepted by the owner of this repository, for testing
-only.
+The servers run with the Minecraft EULA (and for Bedrock, Microsoft's Privacy Policy) accepted by the owner of
+this repository, for testing only.
 
 ## Not there yet
 

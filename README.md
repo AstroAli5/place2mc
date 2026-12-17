@@ -114,8 +114,8 @@ to 1.21.3) do not get it.
 ## place2mc Earth: any place, built while you play
 
 A Minecraft server where the whole Earth is one world. Ask for any place and it is built where it really is, at one
-block a metre, while everyone keeps playing: about a minute for a square 800 by 800 blocks, and instant the next
-time. Walk or fly towards the edge of a place and the next one is built ahead of you, joined on so that streets,
+block a metre, while everyone keeps playing. A square 800 by 800 blocks takes about a minute on Java and 6 to 12
+minutes on Bedrock (its server fills a place in box by box), and going back is instant. Walk or fly towards the edge of a place and the next one is built ahead of you, joined on so that streets,
 coasts and the sea carry on across. It works with Mojang's own servers, for Minecraft Java and for Bedrock.
 
 <p align="center"><img src="docs/earth-cells.png" width="760" alt="Six squares of Monaco, each built on its own, side by side: streets, the coast and the harbour carry on across the borders"></p>

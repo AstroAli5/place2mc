@@ -104,7 +104,7 @@ def ask(cmd, pattern, timeout=30):
 def go(query, timeout):
     at = len(log)
     send(f"scriptevent place2mc:go {query}")
-    return wait(r"place2mc: (?:c went to (.+) \((-?[\d.]+), (-?[\d.]+)\): (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) in (\S+)|(.+could not.+))",
+    return wait(r"place2mc: (?:c went to (.+) \((-?[\d.]+), (-?[\d.]+)\): (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) in (\S+)|(.+(?:could not|\w+Error: ).+))",
                 timeout, at), at
 
 
@@ -167,10 +167,12 @@ try:
     t = time.time()
     m, at = go("43.7384,7.4246", 1200)
     built = wait(r"place2mc: built (\S+) \(.*\): (\d+) parts in (\d+) s", 1, at)
+    placed = wait(r"place2mc: placed \S+: (.*)$", 1, at)
     ok = m is not None and m.group(1) is not None and built is not None
     check(ok, f"/place2mc:go 43.7384,7.4246 builds Monaco's cell in the running game ({time.time() - t:.0f} s"
               + (f", {built.group(2)} parts, every one checked by the script)" if built else ")")
-              + ("" if ok else f": {m.group(8) if m else 'no answer'}"))
+              + ("" if ok else f": {m.group(8) if m else 'no answer'}")
+              + (f"; placed: {placed.group(1)}" if placed else ""))
     if ok:
         cid = m.group(7)
         ox, oz = earthgrid.cell_origin(earthgrid.cell_of(float(m.group(4)), float(m.group(6))))
@@ -199,7 +201,8 @@ try:
               and (os.environ.get("PLACE2MC_SERVER_CMD") or int(joined.group(1)) == expected > 0),
               f"near the east edge of Monaco's place the map grows by itself: {east} built ({took:.0f} s), joined "
               f"to it" + (f": {joined.group(1)} blocks of wall in the sea between them now water, of {expected} in "
-                          f"their files" if joined else ""))
+                          f"their files" if joined else "")
+              + (f"; placed: {placed.group(1)}" if (placed := wait(rf"place2mc: placed {east}: (.*)$", 1, at)) else ""))
 
         stop()
         ready = start("")

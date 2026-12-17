@@ -55,7 +55,7 @@ export const world = {
   getDimension: () => dimension, getPlayers: () => [], getEntity: (id) => entities.get(id),
   afterEvents: { playerSpawn: { subscribe() {} } },
 };
-let runs = [], jobs = [], nextId = 1;
+let runs = [], jobs = [], nextId = 1, ticks = 0;
 const intervals = new Map();
 export const system = {
   beforeEvents: { startup: { subscribe(f) { handlers.startup.push(f); } } },
@@ -64,6 +64,7 @@ export const system = {
   runInterval(f) { const id = nextId++; intervals.set(id, f); return id; },
   clearRun(id) { intervals.delete(id); },
   runJob(gen) { jobs.push(gen); return nextId++; },
+  get currentTick() { return ticks; },
 };
 export const CommandPermissionLevel = { Any: 0 };
 export const CustomCommandParamType = { String: "String" };
@@ -74,6 +75,7 @@ export function scriptevent(id, message) { for (const f of handlers.script) f({ 
 export function tick(n = 1) {
   // one game tick: what was asked to run, every interval, and the jobs, each to its end
   for (let t = 0; t < n; t++) {
+    ticks++;
     const now = runs; runs = [];
     now.forEach((f) => f());
     for (const [, f] of [...intervals]) f();

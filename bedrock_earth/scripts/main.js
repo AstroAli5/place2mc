@@ -204,12 +204,15 @@ function start(part) {
       return;
     }
     system.clearRun(wait);
-    const report = { id: part.id, boxes: 0, signs: 0, ok: 0, of: 0, unknown: [] };
+    // load: the ticks spent waiting for the ground to load; fill: the ticks the filling took
+    const report = { id: part.id, boxes: 0, signs: 0, ok: 0, of: 0, unknown: [], load: waited - 1, fill: 0 };
+    const began = system.currentTick;
     const steps = fill(dim, part, report);
     system.runJob(
       (function* () {
         try {
           yield* steps;
+          report.fill = system.currentTick - began;
           say("placed", report);
         } catch (e) {
           say("failed", { id: part.id, error: String(e) });
