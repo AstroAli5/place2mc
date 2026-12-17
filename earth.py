@@ -52,7 +52,8 @@ EULA = "https://aka.ms/MinecraftEULA"
 CHAT = re.compile(r"\]: (?:\[Not Secure\] )?<([^>]{1,40})> !(go|where|help)\b ?(.*)$")
 SAID = re.compile(r"\]: (?:\[Not Secure\] )?\[([^\]]{1,40})\] !(go|where|help)\b ?(.*)$")   # /say, as go:to does
 JOINED = re.compile(r"\]: ([A-Za-z0-9_]{1,16}) joined the game")
-LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
+# a latitude and longitude: "48.8584, 2.2945", or "48.8584 2.2945" (Bedrock's commands cannot take a comma unquoted)
+LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*(?:,|\s)\s*(-?\d+(?:\.\d+)?)\s*$")
 
 
 _OUT = threading.Lock()
@@ -321,6 +322,7 @@ class Earth:
         self.lock = threading.Lock()
 
     GO = "!go"                                         # how players ask for a place, in messages
+    COORDS = "48.8584, 2.2945"                         # a latitude and longitude, as players type it
 
     def status(self, text):
         out(f"place2mc: {text}")
@@ -539,7 +541,7 @@ class Earth:
     def go(self, who, query):
         """Find the place, build its cell if no one has been there yet, and take who there."""
         if not query.strip():
-            self.say(who, f"Type {self.GO} and a place: {self.GO} Eiffel Tower, or {self.GO} 48.8584, 2.2945")
+            self.say(who, f"Type {self.GO} and a place: {self.GO} Eiffel Tower, or {self.GO} {self.COORDS}")
             return
         try:
             lat, lon, full = resolve(query)

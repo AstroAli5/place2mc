@@ -127,11 +127,12 @@ left-hand edge (<a href="tools/earth_cells_image.py">tools/earth_cells_image.py<
 | | Java (in chat) | Bedrock |
 |---|---|---|
 | build a place and go there | `!go Eiffel Tower` | `/place2mc:go Eiffel Tower` |
-| a latitude and longitude | `!go 30.0444, 31.2357` | `/place2mc:go 30.0444, 31.2357` |
+| a latitude and longitude | `!go 30.0444, 31.2357` | `/place2mc:go 30.0444 31.2357` |
 | where am I? | `!where` | `/place2mc:where` |
 | how it works | `!help` | `/place2mc:help` |
 
 For a common name, add the city: `!go Tahrir Square, Cairo` (just "Tahrir Square" finds the one in Baghdad first).
+Bedrock's commands take no comma unless it is in quotes: `/place2mc:go "Tahrir Square, Cairo"`.
 The full address is shown when you arrive. In Java, players with commands on can also type
 `/function go:to {q:"Eiffel Tower"}`.
 

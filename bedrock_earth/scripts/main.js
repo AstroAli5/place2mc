@@ -281,7 +281,8 @@ system.beforeEvents.startup.subscribe((init) => {
     () => ({
       status: CustomCommandStatus.Success,
       message:
-        "place2mc Earth: /place2mc:go and any place on Earth (Eiffel Tower, or 48.8584, 2.2945) builds it where it " +
+        "place2mc Earth: /place2mc:go and any place on Earth (Eiffel Tower, or 48.8584 2.2945; a name with a comma " +
+        'goes in quotes: "Tahrir Square, Cairo") builds it where it ' +
         "really is and takes you there. Near the edge of a place, the next one is built for you. " +
         "/place2mc:where gives your latitude and longitude.",
     })

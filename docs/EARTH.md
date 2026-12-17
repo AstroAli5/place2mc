@@ -90,10 +90,11 @@ ten minutes.
 
 ## Asking for a place
 
-Coordinates (`48.8584, 2.2945`) go straight to the grid. A name goes to OpenStreetMap's Nominatim, and the first
-answer is used. For a common name, add the city: just "Tahrir Square" finds the one in Baghdad first. Nominatim
-allows at most one request a second, and earth.py asks only when someone asks for a place. One place is built at a
-time; the others wait their turn, and the chat says how many are before yours.
+Coordinates (`48.8584, 2.2945`, or `48.8584 2.2945`: Bedrock's commands take no comma unless it is in quotes) go
+straight to the grid. A name goes to OpenStreetMap's Nominatim, and the first answer is used. For a common name, add
+the city: just "Tahrir Square" finds the one in Baghdad first. Nominatim allows at most one request a second, and
+earth.py asks only when someone asks for a place. One place is built at a time; the others wait their turn, and the
+chat says how many are before yours.
 
 ## How it is checked
 

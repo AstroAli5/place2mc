@@ -85,8 +85,9 @@ for line, want in ((P + "<Ali> !go Eiffel Tower", ("Ali", "go", "Eiffel Tower", 
                    (P + "<Ali> !where", ("Ali", "where", "", "chat")),
                    (P + "<Ali> !gopher", None), (P + "<Ali> going home", None), (P + "<Ali> I said !go Paris", None)):
     check(heard(line) == want, f"heard {line[len(P):]!r} as {heard(line)}")
-check(earth.LATLON.match("48.8584, 2.2945") and earth.LATLON.match("-33.85,151.21") and not earth.LATLON.match("Paris 2"),
-      "a latitude and longitude is told from a place name")
+check(earth.LATLON.match("48.8584, 2.2945") and earth.LATLON.match("-33.85,151.21") and earth.LATLON.match("48.8584 2.2945")
+      and not earth.LATLON.match("Paris 2") and not earth.LATLON.match("Tahrir Square, Cairo"),
+      "a latitude and longitude is told from a place name (with a comma, or a space as Bedrock players type it)")
 
 
 # ------------------------------------------------------------------ structure files = the Java world
