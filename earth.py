@@ -409,7 +409,7 @@ class Earth:
                 z = oz if dj < 0 else oz + c - 1
                 strip = (min(z, z + dj), max(z, z + dj))
             run = max(1, 32768 // (2 * (top + 65)))          # /fill does at most 32768 blocks at a time
-            water = 0
+            water, unanswered = 0, 0
             for a in range(0, c, run):
                 b = min(c, a + run) - 1
                 x1, z1, x2, z2 = (strip[0], oz + a, strip[1], oz + b) if di else (ox + a, strip[0], ox + b, strip[1])
@@ -418,6 +418,10 @@ class Earth:
                           r"(?i)filled (\d+)|no blocks", 60)
                 s.run(f"forceload remove {x1} {z1} {x2} {z2}", r"(?i)unmarked|force ?load|no longer", 60)
                 water += int(m.group(1)) if m and m.group(1) else 0
+                unanswered += m is None
+            if unanswered:
+                self.status(f"could not join {earthgrid.cell_id(cell)} and {earthgrid.cell_id(other)} ({side}) "
+                            f"everywhere: {unanswered} part(s) of their edge did not answer")
             self.status(f"joined {earthgrid.cell_id(cell)} and {earthgrid.cell_id(other)} ({side}): "
                         f"{water} blocks of wall in the water between them are water now")
 

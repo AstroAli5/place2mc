@@ -235,26 +235,42 @@ try:
         check(m2 is not None and m2.group(1) is not None and again is None and time.time() - t < 60,
               f"another spot in the same cell is instant, nothing built again ({time.time() - t:.1f} s)")
 
-        # the map grows ahead of whoever comes near an edge: the stand, as an explorer, goes near the west edge
-        west = earthgrid.cell_id((ox // earthgrid.CELL - 1, oz // earthgrid.CELL))
+        # the map grows ahead of whoever comes near an edge: someone exploring near Monaco's east edge, where the
+        # sea meets it; the place east of it is built by itself, and the walls in the sea between the two turn to water
+        east = earthgrid.cell_id((ox // earthgrid.CELL + 1, oz // earthgrid.CELL))
         at = len(log)
-        ask(f"forceload add {ox + 20} {oz + 400}", r"(?i)marked|force ?load")      # where a player would be, loaded
+        spot = (ox + earthgrid.CELL - 20, oz + 400)
+        ask(f"forceload add {spot[0]} {spot[1]}", r"(?i)marked|force ?load")      # where a player would be, loaded
         for _ in range(40):
-            loaded = ask(f"execute if loaded {ox + 20} 100 {oz + 400}", r"Test (passed|failed)", 10)
+            loaded = ask(f"execute if loaded {spot[0]} 100 {spot[1]}", r"Test (passed|failed)", 10)
             if loaded and loaded.group(1) == "passed":
                 break
             time.sleep(0.25)
-        ask(f'summon minecraft:armor_stand {ox + 20} 100 {oz + 400} {{Tags:["place2mc_explorer"],NoGravity:1b,'
-            f'Invulnerable:1b}}', r"Summoned new")                      # someone exploring, near the west edge
+        ask(f'summon minecraft:armor_stand {spot[0]} 100 {spot[1]} {{Tags:["place2mc_explorer"],NoGravity:1b,'
+            f'Invulnerable:1b}}', r"Summoned new")
         t = time.time()
-        grown = wait(rf"place2mc: built {west} ", 900, at)
+        grown = wait(rf"place2mc: built {east} ", 900, at)
         took = time.time() - t
-        joined = wait(r"place2mc: joined \S+ and \S+ \((?:east|west)\): (\d+) blocks", 60, at)
+        joined = wait(r"place2mc: joined \S+ and \S+ \((?:east|west)\): (\d+) blocks", 120, at)
+        missed = wait(r"place2mc: could not join", 1, at)
         ask("kill @e[type=minecraft:armor_stand,tag=place2mc_explorer]", r"(?i)killed|no entity|found")
         state = json.loads((folder / "earth.json").read_text(encoding="utf-8"))
-        check(grown is not None and joined is not None and state["cells"].get(west, {}).get("grid") is True,
-              f"near the west edge of Monaco's place the map grows by itself: {west} built ({took:.0f} s), "
-              f"joined to it" + (f" ({joined.group(1)} blocks of wall in the water between them now water)" if joined else ""))
+        walls = 0                                        # the walls along the shared edge, from both cells' files
+        for cid_, column in ((cid, earthgrid.CELL - 1), (east, 0)):
+            meta_ = json.loads((folder / "cells" / cid_ / "place.json").read_text(encoding="utf-8")) if grown else {"tiles": []}
+            for tl in meta_["tiles"]:
+                if not tl["x"] <= column < tl["x"] + tl["w"]:
+                    continue
+                nbt = nbtlib.load(folder / "cells" / cid_ / "structure" / f"{tl['name']}.nbt")
+                pal = [str(p.get("Name", p.get("id"))) for p in nbt["palette"]]
+                walls += sum(1 for b in nbt["blocks"] if pal[int(b["state"])] == "minecraft:barrier"
+                             and int(b["pos"][0]) + tl["x"] == column)
+        exact = os.environ.get("PLACE2MC_SERVER_CMD") or (joined is not None and int(joined.group(1)) == walls > 0)
+        check(grown is not None and joined is not None and missed is None and exact
+              and state["cells"].get(east, {}).get("grid") is True,
+              f"near the east edge of Monaco's place the map grows by itself: {east} built ({took:.0f} s), joined to "
+              f"it" + (f": {joined.group(1)} blocks of wall in the sea between them now water, of {walls} in their files"
+                       if joined else "") + (f"; {missed.string}" if missed else ""))
 
     stop()
     ready = start("")
