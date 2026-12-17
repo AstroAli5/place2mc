@@ -1,9 +1,0 @@
-{
-  "name": "place2mc-bedrock-player",
-  "private": true,
-  "description": "A test player for place2mc Earth on Bedrock: joins over the game's own network protocol",
-  "type": "module",
-  "dependencies": {
-    "bedrock-protocol": "3.62.0"
-  }
-}

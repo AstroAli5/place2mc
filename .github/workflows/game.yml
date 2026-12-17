@@ -4,7 +4,8 @@
 # The second job runs place2mc Earth (earth.py): the same server, and places built in it while it runs when someone
 # asks with !go: Monaco from a saved map, then Tahrir Square in Cairo by name from the live map, after a restart.
 # The third runs place2mc Earth on Mojang's Bedrock Dedicated Server (the newest release), with the Earth pack, on
-# Linux and on Windows; a test player joins it over Bedrock's own network protocol and types the commands.
+# Linux and on Windows; a test player joins it over NetherNet (Bedrock's network protocol since 1.26) and types
+# the commands.
 # The repository owner accepted the Minecraft EULA (https://aka.ms/MinecraftEULA) and the Privacy Policy for these
 # test servers.
 name: Real game
@@ -127,11 +128,17 @@ jobs:
         with:
           node-version: "22"
 
-      - name: What place2mc and the checks need, and the test player (bedrock-protocol, with RakNet built here)
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.25"
+          cache: false
+
+      - name: What place2mc and the checks need, and the test player (gophertunnel, joining over NetherNet)
         run: |
           python -m pip install --quiet numpy pillow nbtlib
-          npm ci --no-audit --no-fund --prefix tests/bedrock_player
-          node -e "require('./tests/bedrock_player/node_modules/raknet-native'); console.log('RakNet (raknet-native) is built')"
+          cd tests/bedrock_player
+          go mod tidy
+          go build -o "bedrock_player$([ "$RUNNER_OS" = Windows ] && echo .exe)" .
 
       - name: The parts for Bedrock and the pack's script, without the game
         run: |
@@ -141,7 +148,7 @@ jobs:
       - name: Bedrock Dedicated Server (Mojang's own, from minecraft.net) and the Earth pack
         run: |
           python earth.py setup bdssrv --edition bedrock --accept-eula --offline
-          python -c "print(*[l for l in open('bdssrv/server.properties') if l.split('=')[0] in ('allow-list', 'online-mode', 'server-port')], sep='', end='')"
+          python -c "print(*[l for l in open('bdssrv/server.properties') if l.strip() and not l.startswith('#')], sep='', end='')"
 
       - name: Into the game, and a player joining it over the network
         run: python tests/bedrock_game.py bdssrv monaco.osm --live "Tahrir Square, Cairo"

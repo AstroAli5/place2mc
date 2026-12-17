@@ -6,19 +6,18 @@ Checks: the server starts with the pack's script (its commands registered, its "
 every part checked by the script; blocks sampled from the parts' own files are in the world (the game's answer, not
 the script's); someone exploring near the east edge, where the sea meets it, gets the place east of it built by
 itself, and every wall in the sea between the two turns to water; a player joins over Bedrock's own network protocol
-(tests/bedrock_player), types /place2mc:help, /place2mc:go and /place2mc:where and gets their answers, and near the
+(tests/bedrock_player, over NetherNet), types /place2mc:help, /place2mc:go and /place2mc:where and gets their answers, and near the
 north edge gets the place north built for them; after a restart Monaco is still there; a place by name from the
 live map (with --live) is built too.
 
     python tests/bedrock_game.py FOLDER OSM_FILE [--live "Tahrir Square, Cairo"]
     FOLDER: made by `earth.py setup FOLDER --edition bedrock --accept-eula --offline` (players without Xbox sign-in)
-    the player needs `npm ci --prefix tests/bedrock_player` first (it builds RakNet: CMake and a C++ compiler)
+    the player is built first: in tests/bedrock_player, `go mod tidy` and `go build -o bedrock_player .` (Go 1.25+)
     PLACE2MC_SERVER_CMD: a stand-in server, for trying this without the game"""
 import json
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -160,15 +159,16 @@ def walls(cid, column):
     return n
 
 
-class Player:
-    """A player joined over Bedrock's own network protocol (tests/bedrock_player/player.mjs), as the game on a
-    phone, console or PC joins: what it types, and what the server sends it."""
+PLAYER = HERE / "tests" / "bedrock_player" / ("bedrock_player.exe" if os.name == "nt" else "bedrock_player")
 
-    def __init__(self, name, port):
+
+class Player:
+    """A player joined over NetherNet, Bedrock's network protocol since 1.26 (tests/bedrock_player, built with Go),
+    as the game on a phone, console or PC joins: what it types, and what the server sends it."""
+
+    def __init__(self, name, port, host="127.0.0.1"):
         self.name, self.events, self.cond = name, [], threading.Condition()
-        node = shutil.which("node")
-        self.proc = subprocess.Popen([node, str(HERE / "tests" / "bedrock_player" / "player.mjs"), "127.0.0.1",
-                                      str(port), name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([str(PLAYER), host, str(port), name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, bufsize=1, encoding="utf-8", errors="replace")
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -223,6 +223,31 @@ class Player:
             self.proc.kill()
 
 
+def sockets(port):
+    """The UDP sockets on this computer at the server's ports, as the system lists them (for when a player can't join)."""
+    cmd = ["netstat", "-ano", "-p", "UDP"] if os.name == "nt" else ["ss", "-ulpn"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL).stdout
+    except Exception as exc:
+        return f"({cmd[0]}: {exc})"
+    return "; ".join(" ".join(l.split()) for l in out.splitlines() if f":{port}" in l or f":{port + 1}" in l)
+
+
+def join(name, port):
+    """A player joined from the first address that lets them in: 127.0.0.1, then localhost, then ::1."""
+    tried = []
+    for host in ("127.0.0.1", "localhost", "::1"):
+        player = Player(name, port, host)
+        came = player.wait(lambda e: e["e"] == "spawn", 45)
+        if came:
+            return player, host, tried
+        gone = player.wait(lambda e: e["e"] == "gone", 0.1)
+        said = " ".join(e.get("line", "") for e in player.events if e["e"] == "said")
+        tried.append(f"{host}: {gone['reason'] if gone else 'no answer'} ({said[-160:]})")
+        player.quit()
+    return None, None, tried
+
+
 def port_of(folder):
     for line in (folder / "server.properties").read_text(encoding="utf-8").splitlines():
         if line.startswith("server-port="):
@@ -237,6 +262,16 @@ try:
         raise SystemExit(1)
     check(wait(r"place2mc ready \{\}", 30, 0) is not None,
           "the pack's script runs (its commands /place2mc:go, :where and :help registered)")
+    if os.environ.get("PLACE2MC_SERVER_CMD") is None and not PLAYER.exists():
+        check(False, f"the test player is built ({PLAYER})")
+    elif os.environ.get("PLACE2MC_SERVER_CMD") is None:
+        first, host, tried = join("Visitor" + str(random.randrange(100, 999)), port_of(folder))
+        network = [l for l in log if l and re.search(r"(?i)accepting|ipv[46]|listen|raknet|nethernet|signal", l)]
+        check(first is not None, f"a player can come into the lobby over the network (from {host})" if first else
+              "a player can come into the lobby over the network: " + "; ".join(tried)
+              + f". The server said: {' | '.join(network)[-400:]}. Listening: {sockets(port_of(folder))}")
+        if first:
+            first.quit()
 
     t = time.time()
     m, at = go("43.7384,7.4246", 1200)
@@ -279,18 +314,15 @@ try:
               + (f"; placed: {placed.group(1)}" if (placed := wait(rf"place2mc: placed {east}: (.*)$", 1, at)) else ""))
 
         # a player, joined over the network as a phone or console joins: the commands, going, and the map growing
-        if os.environ.get("PLACE2MC_SERVER_CMD") is None:
+        if os.environ.get("PLACE2MC_SERVER_CMD") is None and PLAYER.exists():
             name = "Explorer" + str(random.randrange(100, 999))
             if re.search(r"(?m)^allow-list=true", (folder / "server.properties").read_text(encoding="utf-8")):
                 ask(f"allowlist add {name}", r"(?i)allow|list|added")
-            player = Player(name, port_of(folder))
+            player, host, tried = join(name, port_of(folder))
             try:
-                came = player.wait(lambda e: e["e"] == "spawn", 120)
-                gone = player.wait(lambda e: e["e"] == "gone", 0.1)
-                check(came is not None, f"a player joins over Bedrock's own network protocol, as a phone or console "
-                      f"does ({name}, no Xbox sign-in on this test server)" + ("" if came else
-                      f": {gone['reason'] if gone else 'no answer'}; it said: "
-                      + " ".join(e.get("line", "") for e in player.events if e["e"] == "said")[-300:]))
+                came = player is not None
+                check(came, f"a player joins over Bedrock's own network protocol, as a phone or console does ({name} "
+                      f"from {host}, no Xbox sign-in on this test server)" + ("" if came else ": " + "; ".join(tried)))
                 if came:
                     at = player.type("/place2mc:help")
                     helped = player.wait(lambda e: "place2mc Earth" in player.heard(at), 30, at)
@@ -327,7 +359,8 @@ try:
                           f"near the north edge of Monaco's place the map grows for the player: {north} built "
                           f"({took:.0f} s), and they were told: {player.heard(at)[-160:]!r}")
             finally:
-                player.quit()
+                if player is not None:
+                    player.quit()
 
         stop()
         ready = start("")

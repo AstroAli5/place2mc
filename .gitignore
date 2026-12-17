@@ -6,3 +6,5 @@ place2mc_preview.png
 node_modules/
 .wrangler/
 tests/bedrock_mock/_script.mjs
+tests/bedrock_player/bedrock_player
+tests/bedrock_player/bedrock_player.exe
