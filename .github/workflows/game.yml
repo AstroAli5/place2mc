@@ -11,7 +11,7 @@ on:
   push:
     branches: [main, game-test]
     paths: [gopack.py, place2mc.py, bedrock.py, earth.py, earthgrid.py, mcserver.py, tests/game_server.py,
-            tests/earth_game.py, tests/check_earth.py, .github/workflows/game.yml]
+            tests/earth_game.py, tests/check_earth.py, tests/structure_format.py, .github/workflows/game.yml]
 
 permissions:
   contents: read
@@ -88,6 +88,9 @@ jobs:
           curl -sSfL -o monaco.osm.gz https://raw.githubusercontent.com/graphhopper/graphhopper/master/core/files/monaco.osm.gz
           gunzip monaco.osm.gz
           python tests/check_earth.py monaco.osm
+
+      - name: How this version saves structure files (from its own jar)
+        run: python tests/structure_format.py earthsrv/server.jar
 
       - name: place2mc Earth
         run: python earth.py setup earthsrv --accept-eula --offline
