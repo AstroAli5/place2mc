@@ -88,8 +88,23 @@ def part_messages(part_id, x, y, z, job):
             + [f"scriptevent place2mc:data d{c}" for c in chunks[1:]])
 
 
-def setup(folder, accept):
-    """Download Bedrock Dedicated Server into folder, set it up for place2mc Earth and add the Earth pack."""
+def allow_list(folder):
+    """Whether only players on the server's allow list can join (allow-list=true in server.properties)."""
+    props = Path(folder) / "server.properties"
+    for line in props.read_text(encoding="utf-8").splitlines() if props.exists() else []:
+        key, _, value = line.partition("=")
+        if key.strip() in ("allow-list", "white-list"):
+            return value.strip().lower() == "true"
+    return False
+
+
+ALLOW = ("Only players on the server's allow list can join: once it runs, type allowlist add and their gamertag in "
+         "its window (or set allow-list=false in server.properties to let anyone who can reach it in)")
+
+
+def setup(folder, accept, offline=False):
+    """Download Bedrock Dedicated Server into folder, set it up for place2mc Earth and add the Earth pack.
+    offline: online-mode=false, so players are not signed in with Xbox (for tests)."""
     folder = Path(folder)
     if not accept:
         answer = input(f"Bedrock Dedicated Server comes with the Minecraft EULA ({earth.EULA}) and Privacy Policy "
@@ -104,14 +119,15 @@ def setup(folder, accept):
         version = mcserver.fetch_bedrock(folder)
         print(f"Bedrock Dedicated Server {version}")
     props = folder / "server.properties"
+    want = {**PROPERTIES, **({"online-mode": "false"} if offline else {})}
     lines = props.read_text(encoding="utf-8").splitlines() if props.exists() else []
     seen = set()
     for i, line in enumerate(lines):
         key = line.split("=", 1)[0].strip()
-        if key in PROPERTIES:
-            lines[i] = f"{key}={PROPERTIES[key]}"
+        if key in want:
+            lines[i] = f"{key}={want[key]}"
             seen.add(key)
-    lines += [f"{k}={v}" for k, v in PROPERTIES.items() if k not in seen]
+    lines += [f"{k}={v}" for k, v in want.items() if k not in seen]
     props.write_text("\n".join(lines) + "\n", encoding="utf-8")
     pack = folder / "behavior_packs" / "place2mc_earth"
     shutil.rmtree(pack, ignore_errors=True)
@@ -125,6 +141,8 @@ def setup(folder, accept):
     earth.save_state(folder, state)
     print(f"Ready. Start it with: python earth.py run \"{folder}\", then join from Minecraft Bedrock "
           "(Play > Servers > Add Server, this computer's address, port 19132) and type /place2mc:go and a place")
+    if allow_list(folder):
+        print(ALLOW)
 
 
 class BedrockEarth(earth.Earth):
@@ -238,7 +256,8 @@ class BedrockEarth(earth.Earth):
         return self.server.wait_for(r"Server started\.", 900)
 
     def ready_text(self):
-        return "ready: join from Minecraft Bedrock and type /place2mc:go and any place"
+        return ("ready: join from Minecraft Bedrock and type /place2mc:go and any place"
+                + (f". {ALLOW}" if allow_list(self.folder) else ""))
 
     def heard(self, line):
         """A line from the server: the script asking for something, or saying where everyone is."""

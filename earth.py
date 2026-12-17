@@ -675,13 +675,17 @@ class Earth:
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):              # a place's name in any script never stops the server, even
+        if hasattr(stream, "reconfigure"):               # when this window's output goes to a file or a pipe on
+            stream.reconfigure(errors="replace")         # Windows (written in the system's code page there)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
     a = sub.add_parser("setup", help="download the server and make the Earth world")
     a.add_argument("folder")
     a.add_argument("--version", default="latest", help="Minecraft version (default: the newest release; 1.21.4 or newer)")
     a.add_argument("--accept-eula", action="store_true", help=f"you accept the Minecraft EULA ({EULA})")
-    a.add_argument("--offline", action="store_true", help="online-mode=false (no Minecraft accounts checked; for tests)")
+    a.add_argument("--offline", action="store_true", help="online-mode=false (no Minecraft or Xbox accounts checked; "
+                                                          "for tests)")
     a.add_argument("--memory", help=f"memory for the server, e.g. 6G (default {MEMORY}; a busy server with many "
                                     "players wants more)")
     a.add_argument("--edition", choices=("java", "bedrock"), default="java",
@@ -692,7 +696,7 @@ def main():
     if args.what == "setup":
         if args.edition == "bedrock":
             import earth_bedrock
-            earth_bedrock.setup(args.folder, args.accept_eula)
+            earth_bedrock.setup(args.folder, args.accept_eula, args.offline)
         else:
             setup(args.folder, args.version, args.accept_eula, args.offline, args.memory)
     else:

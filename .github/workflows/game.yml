@@ -3,7 +3,8 @@
 # Arabic). Run for the oldest version the worlds are for (1.21.4) and the newest release.
 # The second job runs place2mc Earth (earth.py): the same server, and places built in it while it runs when someone
 # asks with !go: Monaco from a saved map, then Tahrir Square in Cairo by name from the live map, after a restart.
-# The third runs place2mc Earth on Mojang's Bedrock Dedicated Server (the newest release), with the Earth pack.
+# The third runs place2mc Earth on Mojang's Bedrock Dedicated Server (the newest release), with the Earth pack, on
+# Linux and on Windows; a test player joins it over Bedrock's own network protocol and types the commands.
 # The repository owner accepted the Minecraft EULA (https://aka.ms/MinecraftEULA) and the Privacy Policy for these
 # test servers.
 name: Real game
@@ -14,7 +15,8 @@ on:
     branches: [main]
     paths: [gopack.py, place2mc.py, bedrock.py, bedrock_blocks.json, earth.py, earth_bedrock.py, earthgrid.py,
             mcserver.py, bedrock_earth/**, tests/game_server.py, tests/earth_game.py, tests/bedrock_game.py,
-            tests/check_earth.py, tests/check_bedrock_earth.py, tests/structure_format.py, .github/workflows/game.yml]
+            tests/check_earth.py, tests/check_bedrock_earth.py, tests/structure_format.py, tests/bedrock_player/**,
+            .github/workflows/game.yml]
 
 permissions:
   contents: read
@@ -102,9 +104,18 @@ jobs:
         run: python tests/earth_game.py earthsrv monaco.osm --live "Tahrir Square, Cairo"
 
   bedrock:
-    name: earth on Bedrock
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    name: earth on Bedrock (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash           # Git Bash on Windows too: a step stops at its first failing line
+    env:
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v7
 
@@ -116,17 +127,20 @@ jobs:
         with:
           node-version: "22"
 
-      - name: What place2mc and the checks need
-        run: python -m pip install --quiet numpy pillow nbtlib
+      - name: What place2mc and the checks need, and the test player (bedrock-protocol, RakNet in JavaScript)
+        run: |
+          python -m pip install --quiet numpy pillow nbtlib
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tests/bedrock_player
 
       - name: The parts for Bedrock and the pack's script, without the game
         run: |
-          curl -sSfL -o monaco.osm.gz https://raw.githubusercontent.com/graphhopper/graphhopper/master/core/files/monaco.osm.gz
-          gunzip monaco.osm.gz
+          python -c "import gzip, urllib.request; open('monaco.osm', 'wb').write(gzip.decompress(urllib.request.urlopen('https://raw.githubusercontent.com/graphhopper/graphhopper/master/core/files/monaco.osm.gz').read()))"
           python tests/check_bedrock_earth.py monaco.osm
 
       - name: Bedrock Dedicated Server (Mojang's own, from minecraft.net) and the Earth pack
-        run: python earth.py setup bdssrv --edition bedrock --accept-eula
+        run: |
+          python earth.py setup bdssrv --edition bedrock --accept-eula --offline
+          python -c "print(*[l for l in open('bdssrv/server.properties') if l.split('=')[0] in ('allow-list', 'online-mode', 'server-port')], sep='', end='')"
 
-      - name: Into the game
+      - name: Into the game, and a player joining it over the network
         run: python tests/bedrock_game.py bdssrv monaco.osm --live "Tahrir Square, Cairo"

@@ -5,16 +5,20 @@ Checks: the server starts with the pack's script (its commands registered, its "
 (/scriptevent place2mc:go, as the pack's /place2mc:go does for a player) builds that cell while the server runs,
 every part checked by the script; blocks sampled from the parts' own files are in the world (the game's answer, not
 the script's); someone exploring near the east edge, where the sea meets it, gets the place east of it built by
-itself, and every wall in the sea between the two turns to water; after a restart Monaco is still there; a place by
-name from the live map (with --live) is built too.
+itself, and every wall in the sea between the two turns to water; a player joins over Bedrock's own network protocol
+(tests/bedrock_player), types /place2mc:help, /place2mc:go and /place2mc:where and gets their answers, and near the
+north edge gets the place north built for them; after a restart Monaco is still there; a place by name from the
+live map (with --live) is built too.
 
     python tests/bedrock_game.py FOLDER OSM_FILE [--live "Tahrir Square, Cairo"]
-    FOLDER: made by `earth.py setup FOLDER --edition bedrock --accept-eula`
+    FOLDER: made by `earth.py setup FOLDER --edition bedrock --accept-eula --offline` (players without Xbox sign-in)
+    the player needs `npm ci --ignore-scripts --prefix tests/bedrock_player` first
     PLACE2MC_SERVER_CMD: a stand-in server, for trying this without the game"""
 import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -156,6 +160,76 @@ def walls(cid, column):
     return n
 
 
+class Player:
+    """A player joined over Bedrock's own network protocol (tests/bedrock_player/player.mjs), as the game on a
+    phone, console or PC joins: what it types, and what the server sends it."""
+
+    def __init__(self, name, port):
+        self.name, self.events, self.cond = name, [], threading.Condition()
+        node = shutil.which("node")
+        self.proc = subprocess.Popen([node, str(HERE / "tests" / "bedrock_player" / "player.mjs"), "127.0.0.1",
+                                      str(port), name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, bufsize=1, encoding="utf-8", errors="replace")
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            event = json.loads(line[7:]) if line.startswith("player {") else {"e": "said", "line": line.rstrip()}
+            with self.cond:
+                self.events.append(event)
+                self.cond.notify_all()
+        with self.cond:
+            self.events.append({"e": "gone", "reason": "the player program stopped"})
+            self.cond.notify_all()
+
+    def wait(self, test, timeout, start=0):
+        """The first event from events[start] on that test(event) is true for, or None after timeout seconds."""
+        end, i = time.time() + timeout, start
+        with self.cond:
+            while True:
+                while i < len(self.events):
+                    event = self.events[i]
+                    i += 1
+                    if test(event):
+                        return event
+                    if event["e"] == "gone":
+                        return None
+                if time.time() >= end:
+                    return None
+                self.cond.wait(max(0.1, end - time.time()))
+
+    def type(self, command):
+        at = len(self.events)
+        self.proc.stdin.write(f"command {command}\n")
+        self.proc.stdin.flush()
+        return at
+
+    def heard(self, start=0):
+        """Everything the player was told, as text."""
+        out = []
+        for event in self.events[start:]:
+            if event["e"] == "text":
+                out.append(str(event.get("message") or "") + " " + " ".join(event.get("parameters") or []))
+            elif event["e"] == "output":
+                out += [m["id"] + " " + " ".join(m.get("parameters") or []) for m in event["messages"]]
+        return " | ".join(out)
+
+    def quit(self):
+        try:
+            self.proc.stdin.write("quit\n")
+            self.proc.stdin.flush()
+            self.proc.wait(timeout=10)
+        except Exception:
+            self.proc.kill()
+
+
+def port_of(folder):
+    for line in (folder / "server.properties").read_text(encoding="utf-8").splitlines():
+        if line.startswith("server-port="):
+            return int(line.split("=", 1)[1])
+    return 19132
+
+
 try:
     ready = start(f"--osm-file {osm} --flat --no-overture")
     check(ready is not None, "the Bedrock server starts with the place2mc Earth pack")
@@ -203,6 +277,57 @@ try:
               f"to it" + (f": {joined.group(1)} blocks of wall in the sea between them now water, of {expected} in "
                           f"their files" if joined else "")
               + (f"; placed: {placed.group(1)}" if (placed := wait(rf"place2mc: placed {east}: (.*)$", 1, at)) else ""))
+
+        # a player, joined over the network as a phone or console joins: the commands, going, and the map growing
+        if os.environ.get("PLACE2MC_SERVER_CMD") is None:
+            name = "Explorer" + str(random.randrange(100, 999))
+            if re.search(r"(?m)^allow-list=true", (folder / "server.properties").read_text(encoding="utf-8")):
+                ask(f"allowlist add {name}", r"(?i)allow|list|added")
+            player = Player(name, port_of(folder))
+            try:
+                came = player.wait(lambda e: e["e"] == "spawn", 120)
+                gone = player.wait(lambda e: e["e"] == "gone", 0.1)
+                check(came is not None, f"a player joins over Bedrock's own network protocol, as a phone or console "
+                      f"does ({name}, no Xbox sign-in on this test server)" + ("" if came else
+                      f": {gone['reason'] if gone else 'no answer'}; it said: "
+                      + " ".join(e.get("line", "") for e in player.events if e["e"] == "said")[-300:]))
+                if came:
+                    at = player.type("/place2mc:help")
+                    helped = player.wait(lambda e: "place2mc Earth" in player.heard(at), 30, at)
+                    check(helped is not None, f"/place2mc:help, typed by the player, answers it: "
+                          f"{player.heard(at)[:160]!r}")
+
+                    at, lat = player.type("/place2mc:go 43.7384,7.4246"), len(log)
+                    went = wait(rf"place2mc: p:{name} went to .*: (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) in (\S+)", 120,
+                                lat)
+                    moved = player.wait(lambda e: e["e"] == "moved" and went is not None
+                                        and abs(e["x"] - float(went.group(1))) < 2
+                                        and abs(e["z"] - float(went.group(3))) < 2, 30, at)
+                    told = player.wait(lambda e: "Welcome to" in player.heard(at), 10, at)
+                    check(went is not None and moved is not None and told is not None,
+                          f"/place2mc:go 43.7384,7.4246, typed by the player: Monaco is already built, so they are moved "
+                          f"there at once" + (f" ({moved['x']:.1f} {moved['y']:.1f} {moved['z']:.1f})" if moved else
+                                               "") + f", and told: {player.heard(at)[-160:]!r}")
+
+                    at = player.type("/place2mc:where")
+                    where = player.wait(lambda e: re.search(r"You are at 43\.7\d+, 7\.4\d+", player.heard(at)), 30, at)
+                    check(where is not None, f"/place2mc:where tells them where they are on Earth: "
+                          f"{player.heard(at)[-120:]!r}")
+
+                    # walking north to the edge of Monaco's place: the place north of it is built for them (the
+                    # spot /place2mc:go took them to is near its south edge, so the place south may be built first)
+                    north = earthgrid.cell_id((ox // earthgrid.CELL, oz // earthgrid.CELL - 1))
+                    at, lat = len(player.events), len(log)
+                    ask(f'tp "{name}" {ox + 400} 40 {oz + 30}', r"(?i)teleport|tp|moved|no target")
+                    t = time.time()
+                    built = wait(rf"place2mc: built {north} ", 1200, lat)
+                    took = time.time() - t
+                    told = player.wait(lambda e: "The map north of you is ready" in player.heard(at), 30, at)
+                    check(built is not None and told is not None,
+                          f"near the north edge of Monaco's place the map grows for the player: {north} built "
+                          f"({took:.0f} s), and they were told: {player.heard(at)[-160:]!r}")
+            finally:
+                player.quit()
 
         stop()
         ready = start("")
