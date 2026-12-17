@@ -4171,6 +4171,7 @@ def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None,
                           "street-name signs": street_signs, "building name signs": named_signs, "street lamps from the map": real_lamps, **placed}
     build_volume.surface = np.where(water, level, top_of_ground)
     build_volume.ground_top, build_volume.sea_level = top_of_ground, sea_level
+    build_volume.water_top = int(level[water].max()) if water.any() else -1          # the highest water surface
     fix_beds(vol)
     hanging = (vol[:-1] == CEILING_LAMP) & (vol[1:] == AIR)        # a hanging lamp needs something to hang from
     vol[:-1][hanging] = AIR
@@ -4955,6 +4956,7 @@ def main():
         meta = {"name": label, "lat": lat, "lon": lon, "size": [int(vol.shape[2]), int(vol.shape[1])],
                 "y_min": Y_MIN, "tile": STRUCTURE_TILE, "tiles": tiles,
                 "spawn": [int(v) for v in spawn], "climate": climate["code"], "sea_y": Y_MIN + int(build_volume.sea_level),
+                "water_y": Y_MIN + build_volume.water_top if build_volume.water_top >= 0 else None,
                 "go": [[n, k, int(x), int(y), int(z), int(b)] for n, k, x, y, z, b in go]}
         (out_dir / "place.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         print(f"Structures: {len(tiles)} files in {out_dir / 'structure'}")

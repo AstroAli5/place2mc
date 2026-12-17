@@ -382,36 +382,44 @@ class Earth:
             state = load_state(self.folder)
             state["cells"][cid] = {"name": name, "lat": clat, "lon": clon, "origin": [ox, oz], "y_min": meta["y_min"],
                                    "tiles": len(tiles), "built": int(time.time()), "seconds": round(time.time() - t),
-                                   "grid": True, "sea_y": meta.get("sea_y", -61)}
+                                   "grid": True, "sea_y": meta.get("sea_y", -61), "water_y": meta.get("water_y")}
             save_state(self.folder, state)
         self.status(f"built {cid} ({name}): {len(tiles)} parts in {time.time() - t:.0f} s")
         self.join(cell)
 
     def join(self, cell):
-        """Where a place meets one built before it, the sea runs on: the invisible walls that held each one's sea in
-        along their shared edge become water (only up to the sea's surface; a river's walls stay)."""
+        """Where a place meets one built before it, the water runs on: the invisible walls that held each one's sea,
+        rivers and lakes in along their shared edge become water. (Both sides have the same heights, so the water
+        meets water or a bank as high as it.)"""
         built = load_state(self.folder)["cells"]
         ox, oz = earthgrid.cell_origin(cell)
         c, s = earthgrid.CELL, self.server
+        here = built[earthgrid.cell_id(cell)]
         for side, (di, dj) in SIDES.items():
             other = (cell[0] + di, cell[1] + dj)
-            if earthgrid.cell_id(other) not in built:
+            there = built.get(earthgrid.cell_id(other))
+            if there is None:
                 continue
+            top = max([v for v in (here.get("sea_y"), here.get("water_y"), there.get("sea_y"), there.get("water_y"))
+                       if v is not None] or [-61])
             if di:                                     # a north-south edge: the two columns either side of it
                 x = ox if di < 0 else ox + c - 1
-                box = (min(x, x + di), oz, max(x, x + di), oz + c - 1)
+                strip = (min(x, x + di), max(x, x + di))
             else:
                 z = oz if dj < 0 else oz + c - 1
-                box = (ox, min(z, z + dj), ox + c - 1, max(z, z + dj))
-            x1, z1, x2, z2 = box
-            sea_y = min(built[earthgrid.cell_id(cell)].get("sea_y", -61), built[earthgrid.cell_id(other)].get("sea_y", -61))
-            s.run(f"forceload add {x1} {z1} {x2} {z2}", r"(?i)marked|force ?load", 60)
-            m = s.run(f"fill {x1} -64 {z1} {x2} {sea_y} {z2} minecraft:water replace minecraft:barrier",
-                      r"(?i)filled (\d+)|no blocks", 60)
-            s.run(f"forceload remove {x1} {z1} {x2} {z2}", r"(?i)unmarked|force ?load|no longer", 60)
-            water = int(m.group(1)) if m and m.group(1) else 0
+                strip = (min(z, z + dj), max(z, z + dj))
+            run = max(1, 32768 // (2 * (top + 65)))          # /fill does at most 32768 blocks at a time
+            water = 0
+            for a in range(0, c, run):
+                b = min(c, a + run) - 1
+                x1, z1, x2, z2 = (strip[0], oz + a, strip[1], oz + b) if di else (ox + a, strip[0], ox + b, strip[1])
+                s.run(f"forceload add {x1} {z1} {x2} {z2}", r"(?i)marked|force ?load", 60)
+                m = s.run(f"fill {x1} -64 {z1} {x2} {top} {z2} minecraft:water replace minecraft:barrier",
+                          r"(?i)filled (\d+)|no blocks", 60)
+                s.run(f"forceload remove {x1} {z1} {x2} {z2}", r"(?i)unmarked|force ?load|no longer", 60)
+                water += int(m.group(1)) if m and m.group(1) else 0
             self.status(f"joined {earthgrid.cell_id(cell)} and {earthgrid.cell_id(other)} ({side}): "
-                        f"{water} blocks of wall in the sea between them are water now")
+                        f"{water} blocks of wall in the water between them are water now")
 
     def grow(self, who, cell, side):
         """Build the place next to one someone is near the edge of (no one is moved)."""

@@ -158,7 +158,8 @@ that runs it is also the server's console. The server gets 4 GB of memory; for m
 along X inside Minecraft's world border. The Earth is cut into 800 by 800 block cells; asking for a place builds its
 cell (`place2mc.py --structures --grid-origin`) as structure files, every point of the map moved to where the grid
 has it, so a cell lines up with the ones next to it, and the game's own `/place template` puts them into the running
-world, 80 by 80 blocks at a time. Where two cells meet, the invisible walls that held each one's sea in become water.
+world, 80 by 80 blocks at a time. Where two cells meet, the invisible walls that held each one's sea, rivers and
+lakes in become water.
 Heights carry on from cell to cell too: each column's height comes from the same elevation tiles at the same spot
 whichever cell asks, measured from a base that rises and falls gently between the points of a 1.6 km lattice all
 cells share, so hills stay true to the metre while a city high up (Denver, Mexico City) still fits in the world. The
@@ -170,8 +171,8 @@ back), and every part is checked in the game once it is placed. At setup the ser
 are rather than upgrading each block first; once a place is in, the game is told to forget its files (`/reload`), so
 its memory does not fill up place by place.
 
-**Not there yet.** A river keeps its invisible walls where two cells meet, and the seabed can step there (each cell
-works out the sea's depth from its own shores). Where nothing is built yet there is only sky. One place is built at a time (others wait their turn, about
+**Not there yet.** The seabed can step where two cells meet (each cell works out the sea's depth from its own
+shores). Where nothing is built yet there is only sky. One place is built at a time (others wait their turn, about
 a minute each, longer when the map servers are busy). The far north and south (above 84 N, below 80 S) are outside
 UTM. Bedrock does not have it yet.
 

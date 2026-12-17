@@ -254,7 +254,7 @@ try:
         state = json.loads((folder / "earth.json").read_text(encoding="utf-8"))
         check(grown is not None and joined is not None and state["cells"].get(west, {}).get("grid") is True,
               f"near the west edge of Monaco's place the map grows by itself: {west} built ({took:.0f} s), "
-              f"joined to it" + (f" ({joined.group(1)} blocks of wall in the sea between them now water)" if joined else ""))
+              f"joined to it" + (f" ({joined.group(1)} blocks of wall in the water between them now water)" if joined else ""))
 
     stop()
     ready = start("")
