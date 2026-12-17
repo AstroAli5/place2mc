@@ -44,6 +44,7 @@ RELEASE_BLOCKS = 3_000_000
 # The map grows ahead of everyone: whoever comes this close to the edge of a built place gets the place next to it
 # built. Players, and entities tagged place2mc_explorer (tests). Checked every WATCH_SECONDS.
 NEAR, WATCH_SECONDS, EXPLORER = 128, 5, "place2mc_explorer"
+RETRY_SECONDS = 600                             # a place that could not be built is not tried again sooner
 SIDES = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
 COORD = re.compile(r"\]: (?:System chat: )?(.{1,40}) has the following entity data: (-?[\d.E-]+)d$")
 SEA_TOP = -61                                   # the sea's surface in every place (place2mc: y=-61, as Superflat)
@@ -286,6 +287,7 @@ class Earth:
                                       memory=load_state(self.folder).get("memory") or MEMORY)
         self.jobs, self.n, self.held = queue.Queue(), 0, 0
         self.growing, self.quiet_until = set(), 0.0       # cells queued to grow; until when watch()'s answers are hidden
+        self.failed = {}                                   # cell id -> when it last could not be built
         # go:to tags whoever ran it place2mc_<this run>_<n> for its job, and takes the tag off after: tags stay on
         # players and entities across restarts, so a number used in an earlier run must never come round again
         self.session = format(int(time.time()) % 36 ** 6, "x")
@@ -404,7 +406,11 @@ class Earth:
                 return
             clat, clon = earthgrid.cell_centre(cell)
             say(self.server, who, f"The map {side} of you is being built...")
-            self.build(cell, clat, clon, who, f"{clat:.4f}, {clon:.4f}")
+            try:
+                self.build(cell, clat, clon, who, f"{clat:.4f}, {clon:.4f}")
+            except Exception:
+                self.failed[cid] = time.time()                 # not asked for again for a while (map servers busy?)
+                raise
             say(self.server, who, f"The map {side} of you is ready.")
         finally:
             self.growing.discard(cid)
@@ -442,7 +448,8 @@ class Earth:
                     for side, (di, dj) in SIDES.items():
                         other = (cell[0] + di, cell[1] + dj)
                         oid = earthgrid.cell_id(other)
-                        if room[side] < NEAR and oid not in built and oid not in self.growing and len(self.growing) < 4:
+                        if (room[side] < NEAR and oid not in built and oid not in self.growing and len(self.growing) < 4
+                                and time.time() - self.failed.get(oid, 0) > RETRY_SECONDS):
                             self.growing.add(oid)
                             target = name if re.fullmatch(r"[A-Za-z0-9_]{1,16}", name) else f"@e[tag={EXPLORER},limit=1]"
                             self.jobs.put(("grow", target, (other, side)))
