@@ -4,7 +4,8 @@
 // server and reads its console) with a line "place2mc ask {...}", and earth.py builds the place with place2mc.py.
 // It then sends the place here, 80 x 80 blocks at a time, as /scriptevent messages from the server console:
 //   place2mc:job <id> <x> <y> <z>   a part begins, its north-west bottom corner at x y z
-//   place2mc:data <text>            the next piece of its JSON (a message holds at most 2048 characters)
+//   place2mc:data d<text>           the next piece of its JSON, as base64url after a "d" (a message holds at most
+//                                   2048 characters, and the game reads [, @ and others in it as command syntax)
 //   place2mc:run <id>               all of it is here: fill it in, then say "place2mc placed {...}"
 // and also place2mc:tp, place2mc:say, place2mc:join (sea walls between places become water), place2mc:ping and
 // place2mc:probe. Every few seconds the script says where everyone is ("place2mc where [...]"), so that earth.py
@@ -22,7 +23,37 @@ import {
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const DIGIT = {};
 for (let i = 0; i < B64.length; i++) DIGIT[B64[i]] = i;
+const URL64 = {};
+"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".split("").forEach((c, i) => (URL64[c] = i));
 const EXPLORER = "place2mc_explorer";
+
+// base64url (no padding) of UTF-8 back to text
+function decode(text) {
+  const bytes = [];
+  let acc = 0,
+    bits = 0;
+  for (let i = 0; i < text.length; i++) {
+    const v = URL64[text[i]];
+    if (v === undefined) continue;
+    acc = ((acc << 6) | v) & 0xffffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((acc >> bits) & 255);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < bytes.length; ) {
+    const b = bytes[i++];
+    let c;
+    if (b < 0x80) c = b;
+    else if (b < 0xe0) c = ((b & 31) << 6) | (bytes[i++] & 63);
+    else if (b < 0xf0) c = ((b & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+    else c = ((b & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+    out.push(String.fromCodePoint(c));
+  }
+  return out.join("");
+}
 const WORDS = 8; // a place's name: up to this many words after /place2mc:go
 
 function say(kind, data) {
@@ -233,13 +264,13 @@ system.afterEvents.scriptEventReceive.subscribe((ev) => {
     if (what === "job") {
       job = { id: args[0], origin: args.slice(1, 4).map(Number), parts: [] };
     } else if (what === "data") {
-      if (job) job.parts.push(msg);
+      if (job) job.parts.push(msg.slice(1));
     } else if (what === "run") {
       if (!job || job.id !== args[0]) {
         say("failed", { id: args[0], error: "no such part" });
         return;
       }
-      const part = { id: job.id, origin: job.origin, data: JSON.parse(job.parts.join("")) };
+      const part = { id: job.id, origin: job.origin, data: JSON.parse(decode(job.parts.join(""))) };
       job = null;
       queue.push(part);
       if (!busy) next();
@@ -254,7 +285,7 @@ system.afterEvents.scriptEventReceive.subscribe((ev) => {
       say("moved", { who: args[0], ok: !!e });
     } else if (what === "say") {
       const e = find(args[0]);
-      const text = args.slice(1).join(" ");
+      const text = decode(args[1] || "");
       if (e && e.typeId === "minecraft:player") e.sendMessage(text);
     } else if (what === "join") {
       join(args);

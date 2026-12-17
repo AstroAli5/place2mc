@@ -161,7 +161,7 @@ try:
     check(ready is not None, "the Bedrock server starts with the place2mc Earth pack")
     if ready is None:
         raise SystemExit(1)
-    check(wait(r"\[Scripting\] place2mc ready|place2mc: ready", 1, 0) is not None,
+    check(wait(r"place2mc ready \{\}", 30, 0) is not None,
           "the pack's script runs (its commands /place2mc:go, :where and :help registered)")
 
     t = time.time()

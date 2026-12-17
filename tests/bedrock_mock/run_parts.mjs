@@ -17,9 +17,9 @@ await import(pathToFileURL(copy).href);
 mc.startup();
 mc.tick(2);
 parts.forEach((file, i) => {
-  const text = readFileSync(file, "utf-8");
+  const text = Buffer.from(readFileSync(file, "utf-8"), "utf-8").toString("base64url");   // as earth.py sends it
   mc.scriptevent("place2mc:job", `p${i} ${i * 1000} -64 0`);
-  for (let k = 0; k < text.length; k += 1800) mc.scriptevent("place2mc:data", text.slice(k, k + 1800));
+  for (let k = 0; k < text.length; k += 1800) mc.scriptevent("place2mc:data", "d" + text.slice(k, k + 1800));
   mc.scriptevent("place2mc:run", `p${i}`);
   mc.tick(3);
 });

@@ -140,14 +140,29 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
               and "place2mc:go place2mc:where place2mc:help" in run.stdout,
               "it registers /place2mc:go, :where and :help, answers a ping and passes on a request")
 
-    # a part's text in messages the game takes
+    # a part's text in messages the game takes as they are, and the script reads back exactly
     rng = random.Random(3)
-    text = "".join(rng.choice(["A", "b", "9", "+", " ", "é", "ب", '"', "\\", "\n"]) for _ in range(20000))
-    parts = earth_bedrock.pieces(text)
-    check("".join(parts) == text and max(len(p.encode("utf-8")) for p in parts) <= 1800
-          and not any(p[:1].isspace() or p[-1:].isspace() for p in parts[1:-1]),
-          f"a part's text goes in {len(parts)} messages of at most 1800 bytes, none starting or ending with a space, "
-          "that join back into it")
+    text = "".join(rng.choice(["A", "b", "9", "+", " ", "é", "ب", '"', "\\", "\n", "@a", "[", "🌍"]) for _ in range(20000))
+    sent = earth_bedrock.encode(text)
+    parts = earth_bedrock.pieces(sent)
+    import base64
+    back = base64.urlsafe_b64decode("".join(parts) + "=" * (-len(sent) % 4)).decode("utf-8")
+    check(back == text and max(len(p) for p in parts) <= 1800
+          and all(set(p) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") for p in parts),
+          f"a part's text goes in {len(parts)} messages of at most 1800 characters, only letters, digits, - and _ "
+          "(the game reads [, @ and others as command syntax), that join back into it")
+    if node:
+        sign = {"size": [1, 1, 1], "palette": [["minecraft:standing_sign", {"ground_sign_direction": 0}, 0]],
+                "boxes": place2mc._b64(0, 0, 0, 0, 0, 0, 0), "checks": [],
+                "signs": [[0, 0, 0, 'Café @a [x]\nميدان التحرير\n🌍 "quoted" \\ end', "black"]]}
+        (tmp / "sign.json").write_text(json.dumps(sign, ensure_ascii=False), encoding="utf-8")
+        run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
+                              str(HERE / "bedrock_earth" / "scripts" / "main.js"), str(tmp / "sign.txt"),
+                              str(tmp / "sign.json")], text=True, capture_output=True)
+        got = (tmp / "sign.txt").read_text(encoding="utf-8") if run.returncode == 0 else run.stderr[-300:]
+        want = "sign:" + json.dumps(sign["signs"][0][3], ensure_ascii=False)
+        check(got.endswith(want), f"the script reads text in any script back exactly (a sign with Arabic, an emoji, "
+              f"@a, [ and quotes): {got[-80:]!r}")
 
 print(f"\n{len(fails)} failed" if fails else "\nall Bedrock Earth checks pass")
 sys.exit(1 if fails else 0)

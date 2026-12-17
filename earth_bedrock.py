@@ -9,6 +9,7 @@ blocks in Bedrock's own names, from place2mc.py --bedrock-jobs). See bedrock_ear
     python earth.py setup FOLDER --edition bedrock     download the server (you accept the Minecraft EULA) and the pack
     python earth.py run FOLDER                         start it; join from Minecraft Bedrock at this computer's address
 """
+import base64
 import json
 import re
 import shutil
@@ -27,6 +28,12 @@ PIECE = 1800                    # characters of a part's JSON in one /scripteven
 PROPERTIES = {"server-name": "place2mc Earth", "gamemode": "creative", "difficulty": "peaceful", "allow-cheats": "true",
               "level-name": earth.WORLD, "level-type": "FLAT", "content-log-console-output-enabled": "true",
               "player-idle-timeout": "0", "default-player-permission-level": "member"}
+
+
+def encode(text):
+    """Text as base64url of its UTF-8, without padding: only letters, digits, - and _, which a /scriptevent message
+    takes as they are (it reads [, @ and others as command syntax)."""
+    return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
 
 
 def pieces(text, limit=PIECE):
@@ -97,7 +104,7 @@ class BedrockEarth(earth.Earth):
     # ------------------------------------------------------------------- the Bedrock ways of doing things
     def say(self, who, text):
         if who.startswith("p:"):
-            self.server.send(f"scriptevent place2mc:say {who} {text}")
+            self.server.send(f"scriptevent place2mc:say {who} {encode(text)}")
 
     def teleport(self, who, x, y, z):
         self.server.run(f"scriptevent place2mc:tp {who} {x} {y} {z}", r"place2mc moved ", 30)
@@ -122,8 +129,8 @@ class BedrockEarth(earth.Earth):
             job = f"{cid}.{tl['name']}"
             at = len(s.log)
             s.send(f"scriptevent place2mc:job {job} {x0} {y0} {z0}")
-            for piece in pieces(text):
-                s.send(f"scriptevent place2mc:data {piece}")
+            for piece in pieces(encode(text)):
+                s.send(f"scriptevent place2mc:data d{piece}")
             s.send(f"scriptevent place2mc:run {job}")
             m = s.wait_for(r'place2mc (placed|failed) (\{"id":"' + re.escape(job) + r'".*\})$', 600, at)
             s.run("tickingarea remove place2mc_part", r"(?i)ticking|area|removed", 60)
