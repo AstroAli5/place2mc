@@ -148,7 +148,7 @@ def setup(folder, accept, offline=False):
 
 class BedrockEarth(earth.Earth):
     GO = "/place2mc:go"
-    COORDS = "48.8584 2.2945"                          # Bedrock's commands take no comma unless it is in quotes
+    COORDS = '"48.8584, 2.2945" (or /place2mc:goto 48.8584 2.2945)'   # Bedrock's commands read numbers as numbers
 
     def __init__(self, folder):
         self.folder = Path(folder)

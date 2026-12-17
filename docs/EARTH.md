@@ -58,7 +58,8 @@ palette's keys are `Name` and `Properties` up to 1.21, and `id` and `properties`
 module can make web requests only in a beta, and it has no files. So the place2mc Earth pack
 ([bedrock_earth](../bedrock_earth/scripts/main.js)) does the building. Its script:
 
-- registers `/place2mc:go`, `/place2mc:where` and `/place2mc:help` (custom commands, stable since
+- registers `/place2mc:go`, `/place2mc:goto` (a latitude and longitude: Bedrock's commands read a number as a
+  number, never as part of a name), `/place2mc:where` and `/place2mc:help` (custom commands, stable since
   @minecraft/server 2.1.0, Minecraft 1.21.100),
 - writes what players ask for to the server's console, where earth.py reads it,
 - every few seconds, writes where everyone is,
@@ -90,11 +91,11 @@ ten minutes.
 
 ## Asking for a place
 
-Coordinates (`48.8584, 2.2945`, or `48.8584 2.2945`: Bedrock's commands take no comma unless it is in quotes) go
-straight to the grid. A name goes to OpenStreetMap's Nominatim, and the first answer is used. For a common name, add
-the city: just "Tahrir Square" finds the one in Baghdad first. Nominatim allows at most one request a second, and
-earth.py asks only when someone asks for a place. One place is built at a time; the others wait their turn, and the
-chat says how many are before yours.
+Coordinates (`48.8584, 2.2945`; on Bedrock `/place2mc:goto 48.8584 2.2945`, since its commands read a number as a
+number and stop at a comma, so a name with either goes in quotes) go straight to the grid. A name goes to
+OpenStreetMap's Nominatim, and the first answer is used. For a common name, add the city: just "Tahrir Square" finds
+the one in Baghdad first. Nominatim allows at most one request a second, and earth.py asks only when someone asks
+for a place. One place is built at a time; the others wait their turn, and the chat says how many are before yours.
 
 ## How it is checked
 
@@ -103,13 +104,18 @@ On every change to these files, GitHub's computers run Mojang's own servers
 Bedrock Dedicated Server.
 
 - [tests/earth_game.py](../tests/earth_game.py) (Java) and [tests/bedrock_game.py](../tests/bedrock_game.py)
-  (Bedrock) start the server with earth.py and ask for Monaco from a saved map. The cell is built and put in
+  (Bedrock, on Linux and on Windows) start the server with earth.py and ask for Monaco from a saved map. The cell is built and put in
   while the server runs, and the test checks that:
   - blocks sampled from the cell's own files are there, as the game itself reports;
   - something near Monaco's east edge, where the sea meets it, gets the cell east of it built by itself, and every
     barrier between the two in the sea turns to water (the count must match the files);
   - Monaco is still there after a restart;
-  - a place asked for by name from the live map (Tahrir Square in Cairo) is built.
+  - a place asked for by name from the live map (Tahrir Square in Cairo) is built;
+  - on Bedrock, a player joins over NetherNet, Bedrock's network protocol since 1.26, as the game does when given the
+    server's address ([tests/bedrock_player](../tests/bedrock_player/main.go), with gophertunnel, no Xbox sign-in on
+    the test server). They type `/place2mc:help`, `/place2mc:goto` with a latitude and longitude, `/place2mc:go` with one
+    in quotes, and `/place2mc:where`, are moved and told what the game says, and near the north edge of Monaco
+    get the place north of it built.
 - [tests/check_earth.py](../tests/check_earth.py) checks without the game:
   - the grid against PROJ;
   - the structure files against the same place written as a world, block for block;

@@ -1,6 +1,6 @@
 // place2mc Earth for Bedrock Dedicated Server: the pack's script.
 //
-// Players type /place2mc:go <place>, /place2mc:where or /place2mc:help. The script tells earth.py (which runs the
+// Players type /place2mc:go <place>, /place2mc:goto <latitude> <longitude>, /place2mc:where or /place2mc:help. The script tells earth.py (which runs the
 // server and reads its console) with a line "place2mc ask {...}", and earth.py builds the place with place2mc.py.
 // It then sends the place here, 80 x 80 blocks at a time, as /scriptevent messages from the server console. The
 // server runs about one console command a tick, so a part travels as few messages as it can: its blocks as one
@@ -258,6 +258,24 @@ system.beforeEvents.startup.subscribe((init) => {
       return { status: CustomCommandStatus.Success, message: q ? `Looking for ${q}...` : "" };
     }
   );
+  // Bedrock's commands read a number as a number, never as a word: a latitude and longitude has a command of its own
+  registry.registerCommand(
+    {
+      name: "place2mc:goto",
+      description: "Build the place at a latitude and longitude and go there: /place2mc:goto 48.8584 2.2945",
+      permissionLevel: CommandPermissionLevel.Any,
+      cheatsRequired: false,
+      mandatoryParameters: [
+        { type: CustomCommandParamType.Float, name: "latitude" },
+        { type: CustomCommandParamType.Float, name: "longitude" },
+      ],
+    },
+    (origin, lat, lon) => {
+      const q = `${lat}, ${lon}`;
+      say("ask", { kind: "go", who: who(origin.sourceEntity), q });
+      return { status: CustomCommandStatus.Success, message: `Looking for ${q}...` };
+    }
+  );
   registry.registerCommand(
     {
       name: "place2mc:where",
@@ -281,10 +299,10 @@ system.beforeEvents.startup.subscribe((init) => {
     () => ({
       status: CustomCommandStatus.Success,
       message:
-        "place2mc Earth: /place2mc:go and any place on Earth (Eiffel Tower, or 48.8584 2.2945; a name with a comma " +
-        'goes in quotes: "Tahrir Square, Cairo") builds it where it ' +
-        "really is and takes you there. Near the edge of a place, the next one is built for you. " +
-        "/place2mc:where gives your latitude and longitude.",
+        "place2mc Earth: /place2mc:go and any place on Earth (/place2mc:go Eiffel Tower; a name with a comma or a " +
+        'number goes in quotes: /place2mc:go "Tahrir Square, Cairo") builds it where it really is and takes you ' +
+        "there; /place2mc:goto 48.8584 2.2945 does the same for a latitude and longitude. Near the edge of a place, " +
+        "the next one is built for you. /place2mc:where gives your latitude and longitude.",
     })
   );
 });

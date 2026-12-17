@@ -127,12 +127,13 @@ left-hand edge (<a href="tools/earth_cells_image.py">tools/earth_cells_image.py<
 | | Java (in chat) | Bedrock |
 |---|---|---|
 | build a place and go there | `!go Eiffel Tower` | `/place2mc:go Eiffel Tower` |
-| a latitude and longitude | `!go 30.0444, 31.2357` | `/place2mc:go 30.0444 31.2357` |
+| a latitude and longitude | `!go 30.0444, 31.2357` | `/place2mc:goto 30.0444 31.2357` |
 | where am I? | `!where` | `/place2mc:where` |
 | how it works | `!help` | `/place2mc:help` |
 
 For a common name, add the city: `!go Tahrir Square, Cairo` (just "Tahrir Square" finds the one in Baghdad first).
-Bedrock's commands take no comma unless it is in quotes: `/place2mc:go "Tahrir Square, Cairo"`.
+Bedrock's commands read a number as a number and stop at a comma, so there a name with either goes in quotes:
+`/place2mc:go "Tahrir Square, Cairo"`.
 The full address is shown when you arrive. In Java, players with commands on can also type
 `/function go:to {q:"Eiffel Tower"}`.
 
@@ -144,8 +145,8 @@ Python 3 and this repository (see [Get started](#get-started)), then in a termin
 |---|---|---|
 | set up: downloads Mojang's server; you accept the Minecraft EULA (and for Bedrock, Microsoft's Privacy Policy) | `python earth.py setup "Earth"` | `python earth.py setup "Earth" --edition bedrock` |
 | start | `python earth.py run "Earth"` | `python earth.py run "Earth"` |
-| join | Multiplayer, `localhost`; friends: your address, port 25565 | Servers, Add Server: your address, port 19132 |
-| also needs | Java 21 or newer (Minecraft 26: Java 25) | Ubuntu 22.04 or newer, or Windows 10 or newer (Mojang's Bedrock Dedicated Server; tested on Ubuntu) |
+| join | Multiplayer, `localhost`; friends: your address, port 25565 | Servers, Add Server: your address, port 19132; first let each player in with `allowlist add` and their gamertag in its window (Bedrock's servers keep an allow list) |
+| also needs | Java 21 or newer (Minecraft 26: Java 25) | Ubuntu 22.04 or newer, or Windows 10 or newer (Mojang's Bedrock Dedicated Server; checked on Ubuntu and Windows Server) |
 
 The window that runs it is also the server's console. A Java server gets 4 GB of memory; for more, set it up again
 with `--memory 6G` (the places already built stay).
@@ -508,7 +509,7 @@ places in Java and Bedrock servers while they run. The site is rebuilt and check
 | The worlds | Mojang's Java server; independent readers | the server opens them with no errors; every block and sign read back in both editions |
 | `/go` in the worlds | Mojang's Java server; the game's command trees | a test armour stand runs every `/function go` and the game reports where it stands |
 | place2mc Earth, Java | Mojang's Java server, 1.21.4 and newest | places built while it runs, blocks sampled, the map growing, a restart, the live map |
-| place2mc Earth, Bedrock | Bedrock Dedicated Server, newest | the same, through the pack's script; the script itself also in Node |
+| place2mc Earth, Bedrock | Bedrock Dedicated Server, newest, on Linux and Windows | the same, through the pack's script, and a player joining over the network who types the commands; the script itself also in Node |
 | The walk-through | a browser | movement against the game's numbers, building, doors, sound, `/go`, playing together |
 | The online site | Cloudflare's own runtime; a browser | every room message and limit; the globe, notes, `/go`, new places |
 
@@ -546,7 +547,12 @@ solid, that blocks sampled from the structure files are there, that the game has
 is instant, that the place east of Monaco is built by itself once a stand goes near that edge and that every block
 of wall in the sea between the two turns to water, and that Monaco is still there after a restart; then a place by
 name from the live map. On Bedrock, `tests/bedrock_game.py` does the same with Bedrock Dedicated Server and the
-place2mc Earth pack (`/place2mc:go` and the parts' own checks, read back in the game), and
+place2mc Earth pack (`/place2mc:go` and the parts' own checks, read back in the game), on Linux and on Windows. A test
+player ([tests/bedrock_player](tests/bedrock_player/main.go), with gophertunnel) joins it over NetherNet, the network
+protocol Bedrock uses since 1.26, as the game on a phone or console does when given the address: it types
+`/place2mc:help`, `/place2mc:go` and `/place2mc:where`, is moved and told what the game says, and near the edge of a
+place gets the next one built. That player found that Bedrock's commands read a number as a number and stop at a
+comma, hence `/place2mc:goto` for a latitude and longitude. And
 `tests/check_bedrock_earth.py` runs the pack's script in Node against a stand-in for the game, fed the very commands
 earth.py sends: the parts it puts in match the Java files block for block, a part changed on the way is refused, and
 a sign in Arabic with emoji and quotes comes out exactly.
@@ -555,18 +561,19 @@ for block, and Monaco's place with its neighbours along their borders: the map, 
 seabed (along Monaco's east edge every sea row steps at most one block); and a place out at sea. The servers run with
 Minecraft's EULA accepted by the owner of this repository, for testing only.
 
-Not checked yet: the Bedrock worlds (as files) in the real game, players on a place2mc Earth server (the tests
-ask for places from the console and with stand-ins), walking the Java worlds in the game's own client (the server
-opened them, but nobody has played them), two real computers or phones playing together (the tests ran every player on one computer), the online rooms on Cloudflare
-itself (they were run in Cloudflare's own runtime, locally), place-name search against the live Nominatim, the
-game's own textures for the pictures, Spotify actually playing, and how the walk-through feels on a real phone or
-with a real mouse.
+Not checked yet: the Bedrock worlds (as files) in the real game; the official Minecraft app on a phone, console or
+PC joining a place2mc Earth server (on Bedrock a test player joins over the same network protocol and types the
+commands; on Java the tests ask from the console and with stand-ins); walking the Java worlds in the game's own client
+(the server opened them, but nobody has played them); two real computers or phones playing together (the tests ran
+every player on one computer); the online rooms on Cloudflare itself (they were run in Cloudflare's own runtime,
+locally); place-name search against the live Nominatim; the game's own textures for the pictures; Spotify actually
+playing; and how the walk-through feels on a real phone or with a real mouse.
 
 ## What's new
 
 | Version | |
 |---|---|
-| **2.8** | place2mc Earth on Bedrock: Mojang's Bedrock Dedicated Server with the place2mc Earth pack, whose script takes `/place2mc:go`, `/place2mc:where` and `/place2mc:help` and builds each place part by part, checking each one; the map grows and joins as on Java (`earth.py setup FOLDER --edition bedrock`). A place goes in about as fast as on Java (Monaco in 50 to 80 s, against 5 to 6 minutes at first): each part travels compressed (430 console messages for Monaco instead of 5,292, at about one a tick) and goes into the world whole, through structures in memory. Each place is built with a margin all round that is cut off, so the seabed, rivers and banks carry on across borders too (along Monaco's east edge every sea row steps at most a block, against 80 % stepping more before). |
+| **2.8** | place2mc Earth on Bedrock: Mojang's Bedrock Dedicated Server with the place2mc Earth pack, whose script takes `/place2mc:go`, `/place2mc:goto`, `/place2mc:where` and `/place2mc:help` and builds each place part by part, checking each one; the map grows and joins as on Java (`earth.py setup FOLDER --edition bedrock`). A place goes in about as fast as on Java (Monaco in 50 to 80 s, against 5 to 6 minutes at first): each part travels compressed (430 console messages for Monaco instead of 5,292, at about one a tick) and goes into the world whole, through structures in memory. Checked on Linux and on Windows, with a test player who joins over NetherNet (Bedrock's network protocol since 1.26) and types the commands; on Bedrock a latitude and longitude goes with `/place2mc:goto`, and a name with a comma or a number in quotes. Each place is built with a margin all round that is cut off, so the seabed, rivers and banks carry on across borders too (along Monaco's east edge every sea row steps at most a block, against 80 % stepping more before). |
 | **2.7** | place2mc Earth's heights carry on from one place to the next (no more dip at every border): the same elevation for each spot whichever place asks, measured from a gently varying base all places share; the sea at one height everywhere; open sea where the map has nothing but the seabed is deep; deep ground no one sees left out. |
 | **2.6** | place2mc Earth's map grows ahead of you: near the edge of a built place, the next one is built by itself. Each place is built on the UTM grid, so neighbours line up (along a border in Monaco, 87 % of the map carries on across it, against 19 % before) and their seas join. Sand, gravel and concrete powder with nothing under them (a gravel bridge deck) become look-alikes that stay, as the game made them fall once it put a place in. |
 | **2.5** | place2mc Earth, like WorldCraft: a Minecraft server where `!go` and any place builds it where it really is on Earth while everyone plays (UTM at one block a metre, 800 by 800 block cells, the game's `/place template`), `!go` to a place already built is instant, `!where` gives your latitude and longitude; places are written the way the server's version saves them (read from its own block list) and the game forgets each one's files once it is in, so even a dense city like Cairo goes in without stopping the server; `--memory`; checked in Mojang's server for 1.21.4 and the newest release. |

@@ -329,8 +329,8 @@ try:
                     check(helped is not None, f"/place2mc:help, typed by the player, answers it: "
                           f"{player.heard(at)[:160]!r}")
 
-                    # Bedrock's commands take no comma unquoted: a latitude and longitude goes with a space
-                    at, lat = player.type("/place2mc:go 43.7384 7.4246"), len(log)
+                    # Bedrock's commands read a number as a number: a latitude and longitude has /place2mc:goto
+                    at, lat = player.type("/place2mc:goto 43.7384 7.4246"), len(log)
                     went = wait(rf"place2mc: p:{name} went to .*: (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) in (\S+)", 120,
                                 lat)
                     moved = player.wait(lambda e: e["e"] == "moved" and went is not None
@@ -338,7 +338,7 @@ try:
                                         and abs(e["z"] - float(went.group(3))) < 2, 30, at)
                     told = player.wait(lambda e: "Welcome to" in player.heard(at), 10, at)
                     check(went is not None and moved is not None and told is not None,
-                          f"/place2mc:go 43.7384 7.4246, typed by the player: Monaco is already built, so they are moved "
+                          f"/place2mc:goto 43.7384 7.4246, typed by the player: Monaco is already built, so they are moved "
                           f"there at once" + (f" ({moved['x']:.1f} {moved['y']:.1f} {moved['z']:.1f})" if moved else
                                                "") + f", and told: {player.heard(at)[-160:]!r}")
 
@@ -347,10 +347,10 @@ try:
                     check(where is not None, f"/place2mc:where tells them where they are on Earth: "
                           f"{player.heard(at)[-120:]!r}")
 
-                    # with a comma, in quotes
+                    # with /place2mc:go, in quotes
                     at, lat = player.type('/place2mc:go "43.7384, 7.4246"'), len(log)
                     again = wait(rf"place2mc: p:{name} went to ", 60, lat)
-                    check(again is not None, f'/place2mc:go "43.7384, 7.4246" (a comma, in quotes) takes them there too: '
+                    check(again is not None, f'/place2mc:go "43.7384, 7.4246" (in quotes) takes them there too: '
                           f"{player.heard(at)[-120:]!r}")
 
                     # walking north to the edge of Monaco's place: the place north of it is built for them (the

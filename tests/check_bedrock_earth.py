@@ -165,8 +165,8 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
               + (refused[0][:140] if refused else bad_run.stdout[-200:] + bad_run.stderr[-200:]))
         check(any('place2mc pong {"n":"7"}' in l for l in said)
               and any('place2mc ask {"kind":"go","who":"c","q":"Eiffel Tower"}' in l for l in said)
-              and "place2mc:go place2mc:where place2mc:help" in run.stdout,
-              "it registers /place2mc:go, :where and :help, answers a ping and passes on a request")
+              and all(f" place2mc:{c}" in run.stdout for c in ("go", "goto", "where", "help")),
+              "it registers /place2mc:go, :goto, :where and :help, answers a ping and passes on a request")
 
     # a part in few messages the game takes as they are
     fullest = max(meta["tiles"], key=lambda t: t["n"])["name"]
