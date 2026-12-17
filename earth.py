@@ -55,6 +55,16 @@ JOINED = re.compile(r"\]: ([A-Za-z0-9_]{1,16}) joined the game")
 LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
 
+_OUT = threading.Lock()
+
+
+def out(text):
+    """One whole line to this window, never broken into by another thread's line."""
+    with _OUT:
+        sys.stdout.write(text + "\n")
+        sys.stdout.flush()
+
+
 def _link_or_copy(src, dst):
     try:
         os.link(src, dst)
@@ -298,6 +308,9 @@ class Earth:
         self.target = target_for(self.folder)          # before the server starts: both unpack its libraries
         self.server = mcserver.Server((self.folder / "server.jar").resolve(), self.folder,
                                       memory=load_state(self.folder).get("memory") or MEMORY)
+        self._common()
+
+    def _common(self):
         self.jobs, self.n, self.held = queue.Queue(), 0, 0
         self.growing, self.quiet_until = set(), 0.0       # cells queued to grow; until when watch()'s answers are hidden
         self.failed = {}                                   # cell id -> when it last could not be built
@@ -306,8 +319,21 @@ class Earth:
         self.session = format(int(time.time()) % 36 ** 6, "x")
         self.lock = threading.Lock()
 
+    GO = "!go"                                         # how players ask for a place, in messages
+
     def status(self, text):
-        print(f"place2mc: {text}", flush=True)
+        out(f"place2mc: {text}")
+
+    # ------------------------------------------------------------------- what differs between Java and Bedrock
+    def say(self, who, text):
+        say(self.server, who, text)
+
+    def teleport(self, who, x, y, z):
+        self.server.send(f"tp {who} {x} {y} {z}")
+
+    def build_args(self):
+        """What place2mc.py needs to build a place for this server."""
+        return ["--structures-target", str(self.target.resolve())] if self.target else []
 
     # -------------------------------------------------------------------------------------------- building
     def release(self):
@@ -324,12 +350,11 @@ class Earth:
         clat, clon = earthgrid.cell_centre(cell)
         work = self.folder / "cells" / cid
         shutil.rmtree(work, ignore_errors=True)
-        say(self.server, who, f"Building {name}... (about a minute)")
+        self.say(who, f"Building {name}... (about a minute)")
         t = time.time()
         extra = os.environ.get("PLACE2MC_EXTRA", "").split()      # tests: a saved map instead of downloading
         extra += [f"--grid-origin={ox},{oz}"]                       # on the UTM grid, so it joins its neighbours
-        if self.target:
-            extra += ["--structures-target", str(self.target.resolve())]
+        extra += self.build_args()
         try:                                     # a map server that never answers must not hold up everyone after
             run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), f"--center={clat:.7f},{clon:.7f}",
                                   "--radius", str(earthgrid.CELL // 2), f"--spawn={lat:.7f},{lon:.7f}",
@@ -344,6 +369,19 @@ class Earth:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         if meta["size"] != [earthgrid.CELL, earthgrid.CELL]:
             raise ValueError(f"built {meta['size']}, not {earthgrid.CELL} x {earthgrid.CELL}")
+        self.place(cid, work, meta, ox, oz, who, name)
+        with self.lock:
+            state = load_state(self.folder)
+            state["cells"][cid] = {"name": name, "lat": clat, "lon": clon, "origin": [ox, oz], "y_min": meta["y_min"],
+                                   "tiles": len(meta["tiles"]), "built": int(time.time()),
+                                   "seconds": round(time.time() - t), "grid": True, "sea_y": meta.get("sea_y", -61),
+                                   "water_y": meta.get("water_y")}
+            save_state(self.folder, state)
+        self.status(f"built {cid} ({name}): {len(meta['tiles'])} parts in {time.time() - t:.0f} s")
+        self.join(cell)
+
+    def place(self, cid, work, meta, ox, oz, who, name):
+        """Put a built place into the running world: /place template, part by part, each checked."""
         # the world's own structure files: generated/<namespace>/structures/ in 1.21 (MC-272671), structure/ later;
         # both, the second as hard links (no extra room on disk)
         for i, folder_name in enumerate(("structures", "structure")):
@@ -376,16 +414,8 @@ class Earth:
             if self.held >= RELEASE_BLOCKS:
                 self.release()
             if (i + 1) % 10 == 0 and i + 1 < len(tiles):
-                say(s, who, f"Building {name}: {100 * (i + 1) // len(tiles)}%")
+                self.say(who, f"Building {name}: {100 * (i + 1) // len(tiles)}%")
         self.release()
-        with self.lock:
-            state = load_state(self.folder)
-            state["cells"][cid] = {"name": name, "lat": clat, "lon": clon, "origin": [ox, oz], "y_min": meta["y_min"],
-                                   "tiles": len(tiles), "built": int(time.time()), "seconds": round(time.time() - t),
-                                   "grid": True, "sea_y": meta.get("sea_y", -61), "water_y": meta.get("water_y")}
-            save_state(self.folder, state)
-        self.status(f"built {cid} ({name}): {len(tiles)} parts in {time.time() - t:.0f} s")
-        self.join(cell)
 
     def join(self, cell):
         """Where a place meets one built before it, the water runs on: the invisible walls that held each one's sea,
@@ -413,17 +443,23 @@ class Earth:
             for a in range(0, c, run):
                 b = min(c, a + run) - 1
                 x1, z1, x2, z2 = (strip[0], oz + a, strip[1], oz + b) if di else (ox + a, strip[0], ox + b, strip[1])
-                s.run(f"forceload add {x1} {z1} {x2} {z2}", r"(?i)marked|force ?load", 60)
-                m = s.run(f"fill {x1} -64 {z1} {x2} {top} {z2} minecraft:water replace minecraft:barrier",
-                          r"(?i)filled (\d+)|no blocks", 60)
-                s.run(f"forceload remove {x1} {z1} {x2} {z2}", r"(?i)unmarked|force ?load|no longer", 60)
-                water += int(m.group(1)) if m and m.group(1) else 0
-                unanswered += m is None
+                filled = self.fill_water(x1, z1, x2, z2, top)
+                water += filled or 0
+                unanswered += filled is None
             if unanswered:
                 self.status(f"could not join {earthgrid.cell_id(cell)} and {earthgrid.cell_id(other)} ({side}) "
                             f"everywhere: {unanswered} part(s) of their edge did not answer")
             self.status(f"joined {earthgrid.cell_id(cell)} and {earthgrid.cell_id(other)} ({side}): "
                         f"{water} blocks of wall in the water between them are water now")
+
+    def fill_water(self, x1, z1, x2, z2, top):
+        """Barriers from y=-64 to top between x1 z1 and x2 z2 become water: how many, or None with no answer."""
+        s = self.server
+        s.run(f"forceload add {x1} {z1} {x2} {z2}", r"(?i)marked|force ?load", 60)
+        m = s.run(f"fill {x1} -64 {z1} {x2} {top} {z2} minecraft:water replace minecraft:barrier",
+                  r"(?i)filled (\d+)|no blocks", 60)
+        s.run(f"forceload remove {x1} {z1} {x2} {z2}", r"(?i)unmarked|force ?load|no longer", 60)
+        return None if m is None else int(m.group(1)) if m.group(1) else 0
 
     def grow(self, who, cell, side):
         """Build the place next to one someone is near the edge of (no one is moved)."""
@@ -432,13 +468,13 @@ class Earth:
             if cid in load_state(self.folder)["cells"]:
                 return
             clat, clon = earthgrid.cell_centre(cell)
-            say(self.server, who, f"The map {side} of you is being built...")
+            self.say(who, f"The map {side} of you is being built...")
             try:
                 self.build(cell, clat, clon, who, f"{clat:.4f}, {clon:.4f}")
             except Exception:
                 self.failed[cid] = time.time()                 # not asked for again for a while (map servers busy?)
                 raise
-            say(self.server, who, f"The map {side} of you is ready.")
+            self.say(who, f"The map {side} of you is ready.")
         finally:
             self.growing.discard(cid)
 
@@ -449,51 +485,59 @@ class Earth:
         while s.alive():
             time.sleep(WATCH_SECONDS)
             try:
-                at = len(s.log)
-                self.quiet_until = time.time() + 3            # these answers are not shown in this window
-                for axis in (0, 2):
-                    for who in ("@a", f"@e[tag={EXPLORER}]"):
-                        s.send(f"execute as {who} run data get entity @s Pos[{axis}]")
-                done = s.run("time query gametime", r"time is \d+", 30)
-                if done is None:
+                at = self.positions()
+                if at is None:
                     continue
-                xs, zs = {}, {}
-                for line in s.log[at:]:
-                    m = COORD.search(line or "")
-                    if m:
-                        (zs if m.group(1) in xs and m.group(1) not in zs else xs)[m.group(1)] = float(m.group(2))
                 built = load_state(self.folder)["cells"]
-                for name, x in xs.items():
-                    if name not in zs:
-                        continue
-                    cell = earthgrid.cell_of(x, zs[name])
+                for name, (x, z) in at.items():
+                    cell = earthgrid.cell_of(x, z)
                     if earthgrid.cell_id(cell) not in built:
                         continue                              # the lobby, or nowhere built
                     ox, oz = earthgrid.cell_origin(cell)
-                    room = {"west": x - ox, "east": ox + earthgrid.CELL - x, "north": zs[name] - oz,
-                            "south": oz + earthgrid.CELL - zs[name]}
+                    room = {"west": x - ox, "east": ox + earthgrid.CELL - x, "north": z - oz,
+                            "south": oz + earthgrid.CELL - z}
                     for side, (di, dj) in SIDES.items():
                         other = (cell[0] + di, cell[1] + dj)
                         oid = earthgrid.cell_id(other)
                         if (room[side] < NEAR and oid not in built and oid not in self.growing and len(self.growing) < 4
                                 and time.time() - self.failed.get(oid, 0) > RETRY_SECONDS):
                             self.growing.add(oid)
-                            target = name if re.fullmatch(r"[A-Za-z0-9_]{1,16}", name) else f"@e[tag={EXPLORER},limit=1]"
-                            self.jobs.put(("grow", target, (other, side)))
+                            self.jobs.put(("grow", self.addressee(name), (other, side)))
                             self.status(f"{name} is near the {side} edge of {earthgrid.cell_id(cell)}: building {oid}")
             except Exception as exc:                          # never stop watching
                 self.status(f"watching: {type(exc).__name__}: {exc}")
 
+    def positions(self):
+        """Where everyone is: {name: (x, z)} for players and entities tagged place2mc_explorer, or None."""
+        s = self.server
+        at = len(s.log)
+        self.quiet_until = time.time() + 3                    # these answers are not shown in this window
+        for axis in (0, 2):
+            for who in ("@a", f"@e[tag={EXPLORER}]"):
+                s.send(f"execute as {who} run data get entity @s Pos[{axis}]")
+        if s.run("time query gametime", r"time is \d+", 30) is None:
+            return None
+        xs, zs = {}, {}
+        for line in s.log[at:]:
+            m = COORD.search(line or "")
+            if m:
+                (zs if m.group(1) in xs and m.group(1) not in zs else xs)[m.group(1)] = float(m.group(2))
+        return {name: (x, zs[name]) for name, x in xs.items() if name in zs}
+
+    def addressee(self, name):
+        """Whom to send messages about a place built for name (an explorer has no name of its own)."""
+        return name if re.fullmatch(r"[A-Za-z0-9_]{1,16}", name) else f"@e[tag={EXPLORER},limit=1]"
+
     def go(self, who, query):
         """Find the place, build its cell if no one has been there yet, and take who there."""
         if not query.strip():
-            say(self.server, who, "Type !go and a place: !go Eiffel Tower, or !go 48.8584, 2.2945")
+            self.say(who, f"Type {self.GO} and a place: {self.GO} Eiffel Tower, or {self.GO} 48.8584, 2.2945")
             return
         try:
             lat, lon, full = resolve(query)
             x, z = earthgrid.to_mc(lat, lon)
         except ValueError as exc:
-            say(self.server, who, f"Could not go to {query}: {exc}")
+            self.say(who, f"Could not go to {query}: {exc}")
             self.status(f"{who}: {query}: {exc}")
             return
         cell = earthgrid.cell_of(x, z)
@@ -503,19 +547,19 @@ class Earth:
             try:
                 self.build(cell, lat, lon, who, name)
             except ValueError as exc:
-                say(self.server, who, f"Could not build {name}: {exc}")
+                self.say(who, f"Could not build {name}: {exc}")
                 self.status(f"{who}: could not build {name}: {exc}")
                 return
         spot = spot_in(self.folder, cid, x, z)
         if spot is None:
-            say(self.server, who, f"No room to stand near {name}.")
+            self.say(who, f"No room to stand near {name}.")
             return
         sx, sy, sz = spot
-        self.server.send(f"tp {who} {sx} {sy} {sz}")
-        say(self.server, who, f"Welcome to {full}")
+        self.teleport(who, sx, sy, sz)
+        self.say(who, f"Welcome to {full}")
         self.status(f"{who} went to {full} ({lat:.5f}, {lon:.5f}): {sx} {sy} {sz} in {cid}")
 
-    def where(self, who):
+    def where(self, who, arg=None):
         m = self.server.run(f"data get entity {who} Pos", r"entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]")
         if not m:
             return
@@ -524,7 +568,7 @@ class Earth:
             lat, lon = earthgrid.from_mc(x, z)
         except Exception:
             return
-        say(self.server, who, f"You are at {lat:.5f}, {lon:.5f} (UTM zone {int(math.floor(x / earthgrid.ZONE_WIDTH)) + 31})")
+        self.say(who, f"You are at {lat:.5f}, {lon:.5f} (UTM zone {int(math.floor(x / earthgrid.ZONE_WIDTH)) + 31})")
 
     # -------------------------------------------------------------------------------------------- the loop
     def worker(self):
@@ -536,12 +580,12 @@ class Earth:
                 elif kind == "grow":
                     self.grow(who, *arg)
                 elif kind == "where":
-                    self.where(who)
+                    self.where(who, arg)
                 else:
                     self.server.send(f"execute as {who} run function go:help")
             except Exception as exc:                                   # one bad request never stops the server
                 self.status(f"{who}: {arg}: {type(exc).__name__}: {exc}")
-                say(self.server, who, "Something went wrong; try again." if kind != "grow" else
+                self.say(who, "Something went wrong; try again." if kind != "grow" else
                     "The map next to you could not be built this time.")
             try:
                 self.release()                                         # also after a place that failed half way
@@ -572,14 +616,14 @@ class Earth:
         if hasattr(signal, "SIGUSR1"):           # kill -USR1 <pid>: what every thread is doing, in this window
             faulthandler.register(signal.SIGUSR1, all_threads=True)
         s = self.server
-        if not s.wait_for(r"Done \(", 900):
+        if not self.started():
             print("\n".join(l for l in s.log[-40:] if l))
             sys.exit("The Minecraft server did not start.")
         self.lobby()
         threading.Thread(target=self.worker, daemon=True).start()
         threading.Thread(target=self.console, daemon=True).start()
         threading.Thread(target=self.watch, daemon=True).start()
-        self.status("ready: join from Minecraft Java and type !go and any place in chat")
+        self.status(self.ready_text())
         i = 0
         while True:
             with s.cond:
@@ -591,7 +635,9 @@ class Earth:
                 break
             if time.time() < self.quiet_until and (COORD.search(line) or re.search(r"time is \d+", line)):
                 continue                                       # where everyone is, asked every few seconds
-            print(line, flush=True)
+            if self.heard(line):
+                continue
+            out(line)
             m = CHAT.search(line) or SAID.search(line)
             if m:
                 who, kind, arg = m.group(1), m.group(2), m.group(3).strip()
@@ -605,11 +651,21 @@ class Earth:
                     who = f"@e[tag={tag},limit=1]"
                 self.jobs.put((kind, who, arg))
                 if self.jobs.qsize() > 1:
-                    say(s, who, f"Coming up: {self.jobs.qsize() - 1} place(s) before yours.")
+                    self.say(who, f"Coming up: {self.jobs.qsize() - 1} place(s) before yours.")
                 continue
             j = JOINED.search(line)
             if j:
-                say(s, j.group(1), "Welcome to place2mc Earth. Type !go and any place on Earth, e.g. !go Eiffel Tower")
+                self.say(j.group(1), "Welcome to place2mc Earth. Type !go and any place on Earth, e.g. !go Eiffel Tower")
+
+    def started(self):
+        return self.server.wait_for(r"Done \(", 900)
+
+    def ready_text(self):
+        return "ready: join from Minecraft Java and type !go and any place in chat"
+
+    def heard(self, line):
+        """For other servers: a line they handle themselves (True: not shown). Java's chat is read in run()."""
+        return False
 
     def console(self):
         """What is typed in this window goes to the server, as in its own console."""
@@ -628,13 +684,23 @@ def main():
     a.add_argument("--offline", action="store_true", help="online-mode=false (no Minecraft accounts checked; for tests)")
     a.add_argument("--memory", help=f"memory for the server, e.g. 6G (default {MEMORY}; a busy server with many "
                                     "players wants more)")
+    a.add_argument("--edition", choices=("java", "bedrock"), default="java",
+                   help="java (default): Mojang's Java server; bedrock: Bedrock Dedicated Server, for Bedrock players")
     r = sub.add_parser("run", help="start the server")
     r.add_argument("folder")
     args = ap.parse_args()
     if args.what == "setup":
-        setup(args.folder, args.version, args.accept_eula, args.offline, args.memory)
+        if args.edition == "bedrock":
+            import earth_bedrock
+            earth_bedrock.setup(args.folder, args.accept_eula)
+        else:
+            setup(args.folder, args.version, args.accept_eula, args.offline, args.memory)
     else:
-        earth = Earth(args.folder)
+        if load_state(args.folder).get("edition") == "bedrock":
+            import earth_bedrock
+            earth = earth_bedrock.BedrockEarth(args.folder)
+        else:
+            earth = Earth(args.folder)
         try:
             earth.run()
         except KeyboardInterrupt:

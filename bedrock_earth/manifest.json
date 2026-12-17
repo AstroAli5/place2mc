@@ -1,0 +1,22 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "place2mc Earth",
+    "description": "Any place on Earth, built while you play: /place2mc:go <place>",
+    "uuid": "ea8ccffd-1847-44af-ba48-3ca0abccfbe1",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 100]
+  },
+  "modules": [
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "9c7d9d90-7761-43a3-994a-1cee5d8a12d2",
+      "entry": "scripts/main.js",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    { "module_name": "@minecraft/server", "version": "2.1.0" }
+  ]
+}

@@ -5,3 +5,4 @@ tests/ldbcheck/Cargo.lock
 place2mc_preview.png
 node_modules/
 .wrangler/
+tests/bedrock_mock/_script.mjs

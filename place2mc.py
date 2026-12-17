@@ -4566,6 +4566,100 @@ def write_structures(vol, folder, signs=(), tile=STRUCTURE_TILE, target=None):
     return tiles
 
 
+B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"      # two of these: a number up to 4095
+
+
+def layer_rects(layer):
+    """One layer [z, x] of block numbers (0, air, left out) as rectangles of one block each: runs along x, joined
+    with the same run on the rows after it. Returns (x, z, width, depth, block)."""
+    rects, open_runs = [], {}                                     # (x0, x1, block) -> the row it began on
+    for z in range(layer.shape[0] + 1):
+        runs = set()
+        if z < layer.shape[0]:
+            row = layer[z]
+            cut = np.flatnonzero(row[1:] != row[:-1]) + 1
+            for a_, b_ in zip(np.concatenate(([0], cut)), np.concatenate((cut, [row.size]))):
+                if row[a_]:
+                    runs.add((int(a_), int(b_), int(row[a_])))
+        for run in [r for r in open_runs if r not in runs]:
+            z0 = open_runs.pop(run)
+            rects.append((run[0], z0, run[1] - run[0], z - z0, run[2]))
+        for run in runs:
+            open_runs.setdefault(run, z)
+    return rects
+
+
+def tile_boxes(sub, top):
+    """A tile's blocks (layers [y, z, x]) as boxes of one block each, for Bedrock's fill: rectangles of each layer
+    (layer_rects), the same rectangle on the layers above joined into one box, and none over 32768 blocks.
+    Returns (x, y, z, width, height, depth, block)."""
+    boxes, open_boxes = [], {}                                    # (x, z, w, d, block) -> the layer it began on
+    for y in range(top + 1):
+        now = {}
+        if y < top:
+            for key in layer_rects(sub[y]):
+                now[key] = open_boxes.pop(key, y)
+        for (x0, z0, w, d, b), y0 in open_boxes.items():
+            boxes.append((x0, y0, z0, w, y - y0, d, b))
+        open_boxes = now
+    out = []
+    for x0, y0, z0, w, h, d, b in boxes:
+        step = max(1, 32768 // (w * d))
+        for y in range(y0, y0 + h, step):
+            out.append((x0, y, z0, w, min(step, y0 + h - y), d, b))
+    return out
+
+
+def _b64(*values):
+    return "".join(B64[v >> 6] + B64[v & 63] for v in values)
+
+
+def write_bedrock_jobs(vol, folder, signs=(), tile=STRUCTURE_TILE):
+    """The built area for place2mc Earth on a Bedrock server, as one job per tile x tile blocks: folder/<name>.json
+    with the tile's blocks in Bedrock's own names and states, as boxes for the Earth pack's script to fill (two
+    characters of B64 for each of x, y, z, width-1, height-1, depth-1 and the block), its signs' text, and a few
+    blocks to check once it is in. Returns the tiles, as write_structures does."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))      # bedrock.py sits next to this file
+    import bedrock
+    table = bedrock.load_table()
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    texts = {(int(y), int(z), int(x)): (lines, colour) for y, z, x, _, lines, colour in signs}
+    tiles, rng = [], np.random.default_rng(0)
+    for z0 in range(0, vol.shape[1], tile):
+        for x0 in range(0, vol.shape[2], tile):
+            sub = vol[:, z0:z0 + tile, x0:x0 + tile]
+            layers = np.flatnonzero(sub.reshape(sub.shape[0], -1).any(axis=1))
+            if not len(layers):
+                continue
+            top = int(layers[-1]) + 1
+            boxes = tile_boxes(sub, top)
+            used = sorted({b for *_, b in boxes})
+            index = {b: i for i, b in enumerate(used)}
+            palette = []
+            for b in used:
+                entry = table[b]
+                states = {k: (bool(v) if kind == "byte" else v) for k, (kind, v) in entry["states"].items()}
+                palette.append([entry["name"], states, 1 if bedrock.WET[b] else 0])
+            text = "".join(_b64(x, y, z, w - 1, h - 1, d - 1, index[b]) for x, y, z, w, h, d, b in boxes)
+            ys, zs, xs = np.nonzero(sub[:top] != AIR)
+            steady_ = ~np.isin(sub[ys, zs, xs], CHANGEABLE)
+            pick = np.flatnonzero(steady_)
+            pick = pick[rng.choice(len(pick), min(16, len(pick)), replace=False)] if len(pick) else np.array([], int)
+            k = int(np.argmax(np.where(steady_, ys, -1)))
+            checks = [[int(xs[i]), int(ys[i]), int(zs[i]), index[int(sub[ys[i], zs[i], xs[i]])]] for i in pick]
+            sign_list = [[x - x0, y, z - z0, "\n".join(lines).rstrip("\n"), colour] for (y, z, x), (lines, colour)
+                         in texts.items() if z0 <= z < z0 + tile and x0 <= x < x0 + tile and y < top]
+            name = f"t{x0 // tile}_{z0 // tile}"
+            job = {"size": [int(sub.shape[2]), top, int(sub.shape[1])], "palette": palette, "boxes": text,
+                   "signs": sign_list, "checks": checks}
+            (folder / f"{name}.json").write_text(json.dumps(job, ensure_ascii=False, separators=(",", ":")),
+                                                 encoding="utf-8")
+            tiles.append({"name": name, "x": x0, "z": z0, "w": int(sub.shape[2]), "d": int(sub.shape[1]), "h": top,
+                          "n": int(len(ys)), "boxes": len(boxes), "probe": [int(xs[k]), int(ys[k]), int(zs[k])]})
+    return tiles
+
+
 # --------------------------------------------------------------------------- ready-to-play worlds
 
 LEVEL_DATA_VERSION = 4189      # level.dat in the format Minecraft 1.21.4 saves it; newer versions upgrade it on load
@@ -4793,6 +4887,9 @@ def main():
     ap.add_argument("--structures-target", metavar="JSON",
                     help="with --structures: write them as one Minecraft version saves them (earth.py's target.json: "
                          "its DataVersion and block states, from the server's data report), so it need not upgrade them")
+    ap.add_argument("--bedrock-jobs", action="store_true",
+                    help="with --structures: for a Bedrock server (earth.py), each tile as boxes of blocks in Bedrock's "
+                         "names for the place2mc Earth pack's script to fill, instead of structure files")
     ap.add_argument("--grid-origin", metavar="X,Z",
                     help="with --structures: build the Earth cell whose north-west corner is at Minecraft X,Z "
                          "(earthgrid.py): the map follows the UTM grid, so neighbouring cells join up")
@@ -4985,7 +5082,10 @@ def main():
             spawn = choose_spawn(vol, ground, surface, (near[0] - pad, near[1] - pad) if near is not None else None)
         if grid:
             print(f"Left out {hollow(vol, top):,} blocks of deep ground no one sees")
-        tiles = write_structures(vol, out_dir / "structure", signs, target=target)
+        if args.bedrock_jobs:                 # place2mc Earth on a Bedrock server: jobs for its script, no NBT
+            tiles = write_bedrock_jobs(vol, out_dir / "bedrock", signs)
+        else:
+            tiles = write_structures(vol, out_dir / "structure", signs, target=target)
         standable, feet = standable_ground(vol, ground, surface)
         np.save(out_dir / "stand.npy", np.where(standable, feet, -1).astype(np.int16))
         np.save(out_dir / "ground.npy", ground.astype(np.uint8))           # what the ground is, column by column
@@ -4997,7 +5097,7 @@ def main():
                 "water_y": Y_MIN + build_volume.water_top if build_volume.water_top >= 0 else None,
                 "go": [[n, k, int(x), int(y), int(z), int(b)] for n, k, x, y, z, b in go]}
         (out_dir / "place.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-        print(f"Structures: {len(tiles)} files in {out_dir / 'structure'}")
+        print(f"Structures: {len(tiles)} parts in {out_dir / ('bedrock' if args.bedrock_jobs else 'structure')}")
         print(f"STRUCTURES: {out_dir.resolve()}")
         return
     if not args.no_walk or args.walk_only:
