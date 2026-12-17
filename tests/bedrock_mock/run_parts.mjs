@@ -1,7 +1,7 @@
-// Feed parts of a place (place2mc.py --bedrock-jobs) to the place2mc Earth pack's script, as earth.py does through
-// the server console, against the stand-in module; then write every block the script placed, one per line:
-// "x,y,z name [wet] [sign:"text"]". Used by tests/check_bedrock_earth.py.
-//     node run_parts.mjs SCRIPT OUT PART.json [PART.json ...]
+// Feed parts of a place to the place2mc Earth pack's script against the stand-in module, as the console commands
+// earth.py sends (earth_bedrock.part_messages, one command a line in each file); then write every block the script
+// placed, one per line: "x,y,z name [wet] [sign:"text"]". Used by tests/check_bedrock_earth.py.
+//     node run_parts.mjs SCRIPT OUT MESSAGES.txt [MESSAGES.txt ...]
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
@@ -17,13 +17,14 @@ console.log = (...a) => said.push(a.join(" "));
 await import(pathToFileURL(copy).href);
 mc.startup();
 mc.tick(2);
-parts.forEach((file, i) => {
-  const text = Buffer.from(readFileSync(file, "utf-8"), "utf-8").toString("base64url");   // as earth.py sends it
-  mc.scriptevent("place2mc:job", `p${i} ${i * 1000} -64 0`);
-  for (let k = 0; k < text.length; k += 1800) mc.scriptevent("place2mc:data", "d" + text.slice(k, k + 1800));
-  mc.scriptevent("place2mc:run", `p${i}`);
+for (const file of parts) {
+  for (const line of readFileSync(file, "utf-8").split("\n")) {
+    const m = line.match(/^scriptevent (\S+) ?(.*)$/);
+    if (m) mc.scriptevent(m[1], m[2]);
+    mc.tick(1);
+  }
   mc.tick(3);
-});
+}
 mc.scriptevent("place2mc:ping", "7");
 mc.scriptevent("place2mc:go", "Eiffel Tower");
 const lines = [];
@@ -32,3 +33,5 @@ for (const [k, b] of mc.blocks)
 writeFileSync(out, lines.join("\n"));
 process.stdout.write(said.join("\n") + "\n");
 process.stdout.write(`commands: ${mc.commands.map((c) => c[0].name).join(" ")}\n`);
+process.stdout.write(`ticking areas: ${mc.calls.commands.filter((c) => c.startsWith("tickingarea add")).length} added, `
+  + `${mc.calls.commands.filter((c) => c.startsWith("tickingarea remove")).length} removed\n`);

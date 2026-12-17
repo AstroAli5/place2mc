@@ -3,7 +3,7 @@
 // runs, intervals and jobs run when tick() is called, and the hooks a test needs (startup, scriptevent, summon).
 export const blocks = new Map();
 export const log = [];
-export const calls = { fills: 0, structures: 0 };
+export const calls = { fills: 0, structures: 0, commands: [] };
 const key = (x, y, z) => `${x},${y},${z}`;
 export class BlockPermutation {
   constructor(name, states) { this.type = { id: name }; this.states = states || {}; }
@@ -40,6 +40,11 @@ const dimension = {
     return { getCapacity: () => n };
   },
   getBlock({ x, y, z }) { return new Block(x, y, z); },
+  runCommand(text) {
+    calls.commands.push(text);
+    if (/^tickingarea (add|remove) /.test(text)) return { successCount: 1 };
+    throw new Error(`the stand-in does not know the command ${text}`);
+  },
   getEntities(q) { return [...entities.values()].filter((e) => !q || !q.tags || q.tags.every((t) => e.tags.includes(t))); },
 };
 export const entities = new Map();

@@ -8,6 +8,7 @@ checks them itself, and answers a ping and a request; earth_bedrock.pieces cuts 
 takes (at most 1800 bytes, never next to a space) that join back into it.
 
     python tests/check_bedrock_earth.py OSM_FILE        (Node 18 or newer for the script)"""
+import base64
 import json
 import os
 import random
@@ -21,6 +22,7 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 import earth_bedrock  # noqa: E402
 import nbtlib  # noqa: E402
+import numpy as np  # noqa: E402
 import place2mc  # noqa: E402
 
 osm = sys.argv[1]
@@ -111,7 +113,11 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
                 for t in meta["tiles"]}
         names += [t for t in meta["tiles"] if jobs[t["name"]]["signs"]][:2]                # with signs
         names += [t for t in meta["tiles"] if any(p[2] for p in jobs[t["name"]]["palette"])][:2]   # with kelp
-        files = [str(tmp / "b" / "bedrock" / f"{t['name']}.json") for t in names]
+        files = []                                     # the console commands earth.py sends for each part
+        for i, t in enumerate(names):
+            lines = earth_bedrock.part_messages(f"p{i}", i * 1000, -64, 0, jobs[t["name"]])
+            (tmp / f"m{i}.txt").write_text("\n".join(lines), encoding="utf-8")
+            files.append(str(tmp / f"m{i}.txt"))
         # both ways the script has: structures in memory put into the world whole, and box by box with fill
         for way, env in (("structures", {}), ("fill", {"PLACE2MC_NO_STRUCTURES": "1"})):
             run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
@@ -136,35 +142,68 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
             how = sorted({r.get("how") for r in reports})
             check(run.returncode == 0 and bad == 0 and n > 100_000 and signs > 0 and wet > 0 and how == [way],
                   f"the pack's script puts {len(names)} parts in exactly, "
-                  f"{'box by box (fill)' if way == 'fill' else 'through structures in memory'}: "
+                  f"{'column by column with fill' if way == 'fill' else 'through structures in memory'}: "
                   f"{n:,} blocks ({wet} holding water, {signs} signs with their text), {bad} wrong"
                   + ("" if how == [way] else f", done by {how}") + ("" if run.returncode == 0 else ": " + run.stderr[-400:]))
             check(len(reports) == len(names) and all(r["ok"] == r["of"] > 0 and not r["unknown"] for r in reports),
                   f"and checks each one itself: {[(r['ok'], r['of']) for r in reports]}")
+        # a part that comes changed is refused, not put in wrong
+        lines = (tmp / "m0.txt").read_text(encoding="utf-8").split("\n")
+        k = len(lines) // 2
+        body = lines[k]
+        j = len(body) - 40
+        lines[k] = body[:j] + ("A" if body[j] != "A" else "B") + body[j + 1:]
+        (tmp / "bad.txt").write_text("\n".join(lines), encoding="utf-8")
+        bad_run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
+                                  str(HERE / "bedrock_earth" / "scripts" / "main.js"), str(tmp / "bad_out.txt"),
+                                  str(tmp / "bad.txt")], text=True, capture_output=True)
+        refused = [l for l in bad_run.stdout.splitlines() if l.startswith('place2mc failed {"id":"p0"')]
+        check(bad_run.returncode == 0 and len(refused) == 1 and "place2mc placed" not in bad_run.stdout
+              and (tmp / "bad_out.txt").read_text(encoding="utf-8").strip() == ""
+              and "ticking areas: 1 added, 2 removed" in bad_run.stdout,
+              "a part that comes changed on the way is refused, its ticking area let go: "
+              + (refused[0][:140] if refused else bad_run.stdout[-200:] + bad_run.stderr[-200:]))
         check(any('place2mc pong {"n":"7"}' in l for l in said)
               and any('place2mc ask {"kind":"go","who":"c","q":"Eiffel Tower"}' in l for l in said)
               and "place2mc:go place2mc:where place2mc:help" in run.stdout,
               "it registers /place2mc:go, :where and :help, answers a ping and passes on a request")
 
-    # a part's text in messages the game takes as they are, and the script reads back exactly
-    rng = random.Random(3)
-    text = "".join(rng.choice(["A", "b", "9", "+", " ", "é", "ب", '"', "\\", "\n", "@a", "[", "🌍"]) for _ in range(20000))
-    sent = earth_bedrock.encode(text)
-    parts = earth_bedrock.pieces(sent)
-    import base64
-    back = base64.urlsafe_b64decode("".join(parts) + "=" * (-len(sent) % 4)).decode("utf-8")
-    check(back == text and max(len(p) for p in parts) <= 1800
-          and all(set(p) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") for p in parts),
-          f"a part's text goes in {len(parts)} messages of at most 1800 characters, only letters, digits, - and _ "
-          "(the game reads [, @ and others as command syntax), that join back into it")
+    # a part in few messages the game takes as they are
+    fullest = max(meta["tiles"], key=lambda t: t["n"])["name"]
+    job = json.loads((tmp / "b" / "bedrock" / f"{fullest}.json").read_text(encoding="utf-8"))
+    lines = earth_bedrock.part_messages("c1_m1.t0_0", 1372800, -64, -4844800, job)
+    bodies = [line.split(" ", 2)[2] for line in lines]
+    safe = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+    old = -(-len(earth_bedrock.encode(json.dumps(job))) // 1800) + 2       # as its JSON in base64url, before
+    check(max(len(b) for b in bodies) <= 2048 and all(set(b.split(" ")[-1][1:]) <= safe for b in bodies)
+          and lines[0].startswith("scriptevent place2mc:part ") and len(lines) * 4 < old,
+          f"the fullest part goes in {len(lines)} messages (it was {old} as its text), each at most 2048 characters, "
+          "the pieces only letters, digits, - and _ (the game reads [, @ and others as command syntax)")
+    import zlib
+    data = zlib.decompress(base64.urlsafe_b64decode("".join(b.split(" ")[-1][1:] for b in bodies) + "==="))
+    head, blocks = data.split(b"\n", 1)
+    w, h, d = job["size"]
+    vol = np.frombuffer(blocks, np.uint8).reshape(w, d, h)
+    digits = {c: i for i, c in enumerate(earth_bedrock.B64)}
+    t = job["boxes"]
+    same = True
+    seen = np.zeros_like(vol)
+    for k in range(0, len(t), 14):
+        x, y, z, dx, dy, dz, b = (digits[t[k + 2 * j]] * 64 + digits[t[k + 2 * j + 1]] for j in range(7))
+        box = vol[x:x + dx + 1, z:z + dz + 1, y:y + dy + 1]
+        same &= bool((box == b + 1).all())
+        seen[x:x + dx + 1, z:z + dz + 1, y:y + dy + 1] = 1
+    same &= bool((vol[seen == 0] == 0).all())
+    check(same and json.loads(head)["palette"] == job["palette"],
+          f"and they hold every block of its boxes ({w} x {h} x {d}, {int(seen.sum()):,} blocks), nothing else")
     if node:
         sign = {"size": [1, 1, 1], "palette": [["minecraft:standing_sign", {"ground_sign_direction": 0}, 0]],
                 "boxes": place2mc._b64(0, 0, 0, 0, 0, 0, 0), "checks": [],
                 "signs": [[0, 0, 0, 'Café @a [x]\nميدان التحرير\n🌍 "quoted" \\ end', "black"]]}
-        (tmp / "sign.json").write_text(json.dumps(sign, ensure_ascii=False), encoding="utf-8")
+        (tmp / "sign.msg").write_text("\n".join(earth_bedrock.part_messages("s", 0, -64, 0, sign)), encoding="utf-8")
         run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
                               str(HERE / "bedrock_earth" / "scripts" / "main.js"), str(tmp / "sign.txt"),
-                              str(tmp / "sign.json")], text=True, capture_output=True)
+                              str(tmp / "sign.msg")], text=True, capture_output=True)
         got = (tmp / "sign.txt").read_text(encoding="utf-8") if run.returncode == 0 else run.stderr[-300:]
         want = "sign:" + json.dumps(sign["signs"][0][3], ensure_ascii=False)
         check(got.endswith(want), f"the script reads text in any script back exactly (a sign with Arabic, an emoji, "

@@ -14,7 +14,10 @@ import json
 import re
 import shutil
 import time
+import zlib
 from pathlib import Path
+
+import numpy as np
 
 import earth
 import earthgrid
@@ -24,8 +27,9 @@ HERE = Path(__file__).resolve().parent
 PACK_DIR = HERE / "bedrock_earth"
 PACK_UUID = json.loads((PACK_DIR / "manifest.json").read_text(encoding="utf-8"))["header"]["uuid"]
 SAID = re.compile(r"place2mc (ask|where|placed|failed|joined|pong|block|moved|ready) (.*)$")
-PIECE = 1800                    # characters of a part's JSON in one /scriptevent message (at most 2048 are allowed)
-AHEAD = 3                       # parts in the game at once: the next ones load and arrive while one is being filled
+PIECE = 1900                    # characters of a part in one /scriptevent message (at most 2048 are allowed)
+AHEAD = 3                       # parts sent ahead: the next ones arrive while one is being filled
+B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"   # the digits of the boxes in a job file
 PROPERTIES = {"server-name": "place2mc Earth", "gamemode": "creative", "difficulty": "peaceful", "allow-cheats": "true",
               "level-name": earth.WORLD, "level-type": "FLAT", "content-log-console-output-enabled": "true",
               "player-idle-timeout": "0", "default-player-permission-level": "member"}
@@ -50,6 +54,38 @@ def pieces(text, limit=PIECE):
         out.append(text[start:end])
         start = end
     return out
+
+
+def payload(job):
+    """A part (a job file's JSON, as place2mc.py --bedrock-jobs writes it) as the pack's script takes it: zlib of its
+    description (size, palette, signs, checks) as JSON, a newline, and every block's palette index + 1 (0: leave the
+    world's block) column by column, x then z then y going up, in one byte each, or two (little-endian) for a palette
+    of 255 blocks or more. A part's blocks repeat a lot, so this is many times smaller than its boxes as text, and
+    the server takes about one console command a tick."""
+    w, h, d = job["size"]
+    digits = np.zeros(256, np.uint16)
+    digits[np.frombuffer(B64.encode("ascii"), np.uint8)] = np.arange(64)
+    raw = digits[np.frombuffer(job["boxes"].encode("ascii"), np.uint8)].reshape(-1, 7, 2)
+    boxes = raw[:, :, 0] * 64 + raw[:, :, 1]
+    wide = len(job["palette"]) >= 255
+    volume = np.zeros((w, d, h), np.uint16 if wide else np.uint8)
+    for x, y, z, dx, dy, dz, b in boxes.tolist():
+        volume[x:x + dx + 1, z:z + dz + 1, y:y + dy + 1] = b + 1
+    head = {"size": [w, h, d], "palette": job["palette"], "signs": job["signs"], "checks": job["checks"],
+            "bytes": 2 if wide else 1}
+    blocks = volume.astype("<u2").tobytes() if wide else volume.tobytes()
+    return zlib.compress(json.dumps(head, ensure_ascii=False).encode("utf-8") + b"\n" + blocks, 9)
+
+
+def part_messages(part_id, x, y, z, job):
+    """The console commands that send a part to the pack's script: the first says which part, where, its size and
+    in how many pieces; the rest carry the pieces. Each piece is base64url after a "d" (only letters, digits, - and _,
+    which a /scriptevent message takes as they are)."""
+    text = base64.urlsafe_b64encode(payload(job)).decode("ascii").rstrip("=")
+    chunks = [text[i:i + PIECE] for i in range(0, len(text), PIECE)] or [""]
+    w, _, d = job["size"]
+    return ([f"scriptevent place2mc:part {part_id} {x} {y} {z} {w} {d} {len(chunks)} d{chunks[0]}"]
+            + [f"scriptevent place2mc:data d{c}" for c in chunks[1:]])
 
 
 def setup(folder, accept):
@@ -122,39 +158,28 @@ class BedrockEarth(earth.Earth):
         return name                                     # p:<player> or e:<entity id>, as the script said
 
     def place(self, cid, work, meta, ox, oz, who, name):
-        """Each part to the pack's script, as its JSON in pieces; the script fills it in and checks it. Up to AHEAD
-        parts are in the game at once, each with a ticking area of its own, so the next part's ground loads and its
-        text arrives while one is being filled."""
+        """Each part to the pack's script (part_messages); the script keeps its ground loaded, puts it in and checks
+        it. Up to AHEAD parts are sent ahead, so the next part arrives while one is being filled."""
         s, tiles = self.server, meta["tiles"]
-        t0, sending, load, fill, boxes, ways = time.time(), 0.0, 0, 0, 0, set()
-        out = []                                        # parts sent and not yet placed: (index, job, log position, area)
+        t0, messages, load, fill, blocks, ways = time.time(), 0, 0, 0, 0, set()
+        out = []                                        # parts sent and not yet placed: (index, id, log position)
 
         def send(i):
-            nonlocal sending
-            t = time.time()
+            nonlocal messages
             tl = tiles[i]
-            x0, y0, z0 = ox + tl["x"], meta["y_min"], oz + tl["z"]
-            area = f"place2mc_p{i % AHEAD}"
-            said = s.run(f"tickingarea add {x0} {y0} {z0} {x0 + tl['w'] - 1} {y0 + tl['h'] - 1} {z0 + tl['d'] - 1} "
-                         f"{area}", r"(?i)ticking|area", 60)
-            if said is not None and re.search(r"(?i)maximum|too many|limit", said.string):
-                raise ValueError(f"the world has no room for another ticking area ({said.string[-120:]}); "
-                                 "remove some with /tickingarea remove")
-            text = (work / "bedrock" / f"{tl['name']}.json").read_text(encoding="utf-8")
-            job = f"{cid}.{tl['name']}"
+            job = json.loads((work / "bedrock" / f"{tl['name']}.json").read_text(encoding="utf-8"))
+            part = f"{cid}.{tl['name']}"
             at = len(s.log)
-            s.send(f"scriptevent place2mc:job {job} {x0} {y0} {z0}")
-            for piece in pieces(encode(text)):
-                s.send(f"scriptevent place2mc:data d{piece}")
-            s.send(f"scriptevent place2mc:run {job}")
-            out.append((i, job, at, area))
-            sending += time.time() - t
+            lines = part_messages(part, ox + tl["x"], meta["y_min"], oz + tl["z"], job)
+            for line in lines:
+                s.send(line)
+            out.append((i, part, at))
+            messages += len(lines)
 
         def done():
-            nonlocal load, fill, boxes
-            i, job, at, area = out.pop(0)
-            m = s.wait_for(r'place2mc (placed|failed) (\{"id":"' + re.escape(job) + r'".*\})$', 600, at)
-            s.run(f"tickingarea remove {area}", r"(?i)ticking|area|removed", 60)
+            nonlocal load, fill, blocks
+            i, part, at = out.pop(0)
+            m = s.wait_for(r'place2mc (placed|failed) (\{"id":"' + re.escape(part) + r'".*\})$', 600, at)
             report = json.loads(m.group(2)) if m else {}
             if m is None or m.group(1) == "failed" or report.get("ok") != report.get("of") or report.get("unknown"):
                 said = [l for l in s.log[at:] if l and re.search(r"(?i)error|unknown|syntax|too long", l)]
@@ -165,26 +190,21 @@ class BedrockEarth(earth.Earth):
             # how long it took, as far as the script could tell (never a reason for a part to fail)
             load += report.get("load") or 0
             fill += report.get("fill") or 0
-            boxes += report.get("boxes") or 0
+            blocks += report.get("blocks") or 0
             ways.add(str(report.get("how") or "?")[:120])
             return i
 
-        try:
-            ahead = 0
-            while ahead < len(tiles) or out:
-                while ahead < len(tiles) and len(out) < AHEAD:
-                    send(ahead)
-                    ahead += 1
-                i = done()
-                if (i + 1) % 10 == 0 and i + 1 < len(tiles):
-                    self.say(who, f"Building {name}: {100 * (i + 1) // len(tiles)}%")
-        finally:
-            for _, _, _, area in out:                   # after a failure: the parts still out lose their areas
-                s.run(f"tickingarea remove {area}", r"(?i)ticking|area|removed", 60)
-        self.status(f"placed {cid}: {len(tiles)} parts, {boxes} boxes, by {' and '.join(sorted(ways))}, in "
-                    f"{time.time() - t0:.0f} s (sending the parts "
-                    f"{sending:.0f} s; in the game, waiting for the ground to load {load / 20:.0f} s and filling "
-                    f"{fill / 20:.0f} s, game time)")
+        ahead = 0
+        while ahead < len(tiles) or out:
+            while ahead < len(tiles) and len(out) < AHEAD:
+                send(ahead)
+                ahead += 1
+            i = done()
+            if (i + 1) % 10 == 0 and i + 1 < len(tiles):
+                self.say(who, f"Building {name}: {100 * (i + 1) // len(tiles)}%")
+        self.status(f"placed {cid}: {len(tiles)} parts, {blocks} blocks, by {' and '.join(sorted(ways))}, in "
+                    f"{time.time() - t0:.0f} s ({messages} messages; in the game, waiting for the ground to load "
+                    f"{load / 20:.0f} s and filling {fill / 20:.0f} s, game time)")
 
     def fill_water(self, x1, z1, x2, z2, top):
         s = self.server
