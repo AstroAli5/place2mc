@@ -2,12 +2,14 @@
 
 <p align="center">
   <b>Turn any real place on Earth into Minecraft.</b><br>
-  Pick a spot on a map, press Convert, then walk around it, build in it and play it:
-  in Minecraft Java, in Bedrock, or right in your browser.
+  Its streets, buildings, hills and shores at one block a metre: as worlds for Minecraft Java and Bedrock, on a
+  live server where any place is built the moment someone asks for it, or right in your browser.
 </p>
 
 <p align="center">
-  <img alt="Version 2.7" src="https://img.shields.io/badge/version-2.7-ff8a3d">
+  <img alt="Version 2.8" src="https://img.shields.io/badge/version-2.8-ff8a3d">
+  <a href="https://github.com/AstroAli5/place2mc/actions/workflows/game.yml"><img alt="Checked in the real game" src="https://github.com/AstroAli5/place2mc/actions/workflows/game.yml/badge.svg"></a>
+  <a href="https://github.com/AstroAli5/place2mc/actions/workflows/site.yml"><img alt="Site" src="https://github.com/AstroAli5/place2mc/actions/workflows/site.yml/badge.svg"></a>
   <img alt="Java 1.21.4+" src="https://img.shields.io/badge/Minecraft%20Java-1.21.4%2B-62b47a">
   <img alt="Bedrock 1.21.120+" src="https://img.shields.io/badge/Bedrock-1.21.120%2B-3c8527">
   <img alt="Walk-through in any browser" src="https://img.shields.io/badge/walk--through-any%20browser-e8833a">
@@ -24,11 +26,27 @@
 
 <p align="center">
   <a href="https://raw.githack.com/AstroAli5/place2mc/main/examples/ala/Walk%20around%20ALA.html"><b>▶ Walk around ALA in your browser</b></a> (no install, no Minecraft)
-  &nbsp;·&nbsp; <a href="#use-it"><b>Make your own place</b></a>
-  &nbsp;·&nbsp; <a href="#controls"><b>Controls</b></a>
-  &nbsp;·&nbsp; <a href="#how-it-works"><b>How it works</b></a>
-  &nbsp;·&nbsp; <a href="#whats-new"><b>What's new</b></a>
+  &nbsp;·&nbsp; <a href="https://astroali5.github.io/place2mc/"><b>The globe of places</b></a>
+  &nbsp;·&nbsp; <a href="#get-started"><b>Get started</b></a>
+  &nbsp;·&nbsp; <a href="#place2mc-earth-any-place-built-while-you-play"><b>place2mc Earth</b></a>
+  &nbsp;·&nbsp; <a href="#how-its-checked"><b>How it's checked</b></a>
 </p>
+
+## Three ways to play
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>Worlds you keep</b><br>Pick a place on a map and press Convert: a Java world and a
+Bedrock <code>.mcworld</code> of it, with <code>/go</code> to every building and street inside.<br><br>
+<a href="#get-started">Get started →</a></td>
+<td width="33%" valign="top"><b>place2mc Earth</b><br>A Minecraft server, Java or Bedrock, where the whole Earth is one
+world: ask for any place and it is built where it really is while everyone plays, and the map grows as you walk.<br><br>
+<a href="#place2mc-earth-any-place-built-while-you-play">place2mc Earth →</a></td>
+<td width="33%" valign="top"><b>In your browser</b><br>Every place is also a page that walks, flies and builds like the
+game, on a computer or a phone: alone, with friends on the Wi-Fi, or online on the globe of places.<br><br>
+<a href="#walk-around-it-in-your-browser">Walk around it →</a></td>
+</tr>
+</table>
 
 <table>
 <tr>
@@ -43,32 +61,107 @@
 </tr>
 </table>
 
-## What's inside
+## Get started
 
-**The world** (Java and Bedrock): streets at their real width with sidewalks, centre lines, zebra crossings and
-traffic lights; buildings at their mapped height, colours and materials, with windows, doors, roofs and furnished
-rooms on every floor; the real hills and the sea at its real depth; bridges at the right height and tunnels left
-out; street names, stop and give-way signs, bus stops and shelters, hydrants, bins and lamps from the map; car parks
-with cars; fences, walls, hedges, railways and tram lines; parks, forests and trees of the local climate; seagrass and
-kelp under water.
+1. Install Python 3 from [python.org](https://www.python.org/downloads/) (on Windows, tick "Add python.exe to PATH").
+2. Download this repository (green **Code** button, **Download ZIP**) and unzip it.
+3. Double-click **start-windows.bat** (Windows) or **start-mac.command** (Mac). A page opens in your browser.
+4. Search for a place or click on the map, choose the size and the edition, and press **Convert**. Or press
+   **Walk around it** to just walk there in the browser (quicker, no Minecraft files); inside, `/go` takes you
+   anywhere else. To play with friends on the same Wi-Fi, start with **play-together-windows.bat** or
+   **play-together-mac.command** instead (see [Play together](#play-together)).
+5. When it says Done:
+   - **Walk around**: press **Walk around** to walk, fly and build right in the browser (see [Controls](#controls)).
+     The file `Walk around <name>.html` in the world folder does the same on any computer or phone: just open it.
+   - **Java**: open Minecraft, go to Singleplayer, and the new world is in the list. You start on a street in the middle.
+   - **Bedrock**: press **Add to Bedrock** (on Windows, Minecraft opens and imports the world), or send the
+     `.mcworld` file to your phone or tablet and open it there.
 
-**The walk-through** (any browser, computer or phone): moves exactly like the game (measured), creative mode to
-break and place blocks, the real sun with shadows, day and night and "now", water with reflections, swimming,
-smooth lighting, readable street signs, touch controls on phones. `/go` to any building, street or park, or through
-the app to any place on Earth; a map of the whole place (Tab) and a corner map; play together, on the same Wi-Fi
-or online: see each other, chat, build together, leave notes, race, play tag.
+New worlds are Creative, Peaceful, always noon, with no mobs, and empty around the built square.
 
-**Online**: a public site with a globe of places: click one to walk it with whoever else is there, or press **+** to
-ask for any place on Earth. It publishes itself from this repository with GitHub Pages, and its rooms run on
-Cloudflare's free plan ([your own public site](#your-own-public-site)).
+| Edition | Works with |
+|---|---|
+| Java | 1.21.4 or newer for new worlds; 1.18 to 1.21.3 with `--world` (build into a Superflat world you made) |
+| Bedrock | 1.21.120 or newer on Windows, Android, iPhone and iPad (anything that opens a `.mcworld` file) |
 
-**Sound and music**: footsteps for each kind of ground, birds, crickets, waves, wind, original piano music, your own
-songs from a file or from Spotify.
+**Example.** [`examples/ala`](examples/ala): African Leadership Academy in Johannesburg, one example among any place you choose.
+[Walk around it in your browser](https://raw.githack.com/AstroAli5/place2mc/main/examples/ala/Walk%20around%20ALA.html),
+or download `Walk around ALA.html` and open it. Its tag file shows how to make a place look more like itself
+(the school's red face-brick walls and dark green metal roofs, from campus photos and Street View).
 
-**The map behind it**: OpenStreetMap, plus Overture Maps for buildings the map lacks, ESA WorldCover land cover,
-elevation tiles for hills and sea depth, and a world climate map.
+More options: [Command line](#command-line).
 
-## Walk around it
+### /go inside the worlds
+
+The Java and Bedrock worlds have `/go` too, like WorldCraft: every named building, street and area of the place is a
+function in a pack inside the world, and takes you to the same spot as the walk-through's `/go` (out of a building's
+main door, facing it).
+
+| | Java | Bedrock |
+|---|---|---|
+| go to a place | `/function go:old_main` (type `/function go:` and press Tab to see them all) | `/function go/old_main` (the suggestions list them) |
+| list the places | `/function go:list` | `/function go/list` |
+| back to the start | `/function go:start` | `/function go/start` |
+
+Names are written the way commands take them: `Café de Paris` is `cafe_de_paris`; a name in another script uses its
+English name from the map (`ميدان التحرير` with the English name Tahrir Square is `tahrir_square`), or `place_1`,
+`place_2`... if the map has none. The
+Java pack (`datapacks/place2mc_go`) is turned on in the world for Java 1.21.4 and newer; the Bedrock one
+(`behavior_packs/place2mc_go`) is applied by the world itself. Bedrock turns off achievements in any world with a
+behaviour pack, and these worlds have cheats on anyway. Worlds built into an existing world with `--world` (Java 1.18
+to 1.21.3) do not get it.
+
+## place2mc Earth: any place, built while you play
+
+A Minecraft server where the whole Earth is one world. Ask for any place and it is built where it really is, at one
+block a metre, while everyone keeps playing: about a minute for a square 800 by 800 blocks, and instant the next
+time. Walk or fly towards the edge of a place and the next one is built ahead of you, joined on so that streets,
+coasts and the sea carry on across. It works with Mojang's own servers, for Minecraft Java and for Bedrock.
+
+<p align="center"><img src="docs/earth-cells.png" width="760" alt="Six squares of Monaco, each built on its own, side by side: streets, the coast and the harbour carry on across the borders"></p>
+<p align="center"><sub>Six places around Monaco, each built on its own the way place2mc Earth builds them: the streets,
+the coast and the harbour carry on across the borders (dashed). Made from a saved map that stops short of the
+left-hand edge (<a href="tools/earth_cells_image.py">tools/earth_cells_image.py</a>).</sub></p>
+
+| | Java (in chat) | Bedrock |
+|---|---|---|
+| build a place and go there | `!go Eiffel Tower` | `/place2mc:go Eiffel Tower` |
+| a latitude and longitude | `!go 30.0444, 31.2357` | `/place2mc:go 30.0444, 31.2357` |
+| where am I? | `!where` | `/place2mc:where` |
+| how it works | `!help` | `/place2mc:help` |
+
+For a common name, add the city: `!go Tahrir Square, Cairo` (just "Tahrir Square" finds the one in Baghdad first).
+The full address is shown when you arrive. In Java, players with commands on can also type
+`/function go:to {q:"Eiffel Tower"}`.
+
+### Run it
+
+Python 3 and this repository (see [Get started](#get-started)), then in a terminal in its folder:
+
+| | Java | Bedrock |
+|---|---|---|
+| set up: downloads Mojang's server; you accept the Minecraft EULA (and for Bedrock, Microsoft's Privacy Policy) | `python earth.py setup "Earth"` | `python earth.py setup "Earth" --edition bedrock` |
+| start | `python earth.py run "Earth"` | `python earth.py run "Earth"` |
+| join | Multiplayer, `localhost`; friends: your address, port 25565 | Servers, Add Server: your address, port 19132 |
+| also needs | Java 21 or newer (Minecraft 26: Java 25) | Ubuntu 22.04 or newer, or Windows 10 or newer (Mojang's Bedrock Dedicated Server; tested on Ubuntu) |
+
+The window that runs it is also the server's console. A Java server gets 4 GB of memory; for more, set it up again
+with `--memory 6G` (the places already built stay).
+
+### How the whole Earth fits in one world
+
+Every place goes where it is on Earth, on UTM, the surveyors' grid of 60 zones laid side by side along X
+([earthgrid.py](earthgrid.py)), and the Earth is cut into squares (cells) of 800 by 800 blocks. Asking for a place
+builds its cell with place2mc, on the grid and with a margin all round that is cut off, so that a cell meets its
+neighbours: the map, the heights, the sea and the seabed carry on across. The running game then puts it in: Java's
+own `/place template`, or on Bedrock the place2mc Earth pack's script ([bedrock_earth](bedrock_earth/scripts/main.js)).
+Every part is checked in the game once it is in. The whole story: [docs/EARTH.md](docs/EARTH.md).
+
+**Not there yet.** One place is built at a time (others wait their turn). The far north and south (above 84° N,
+below 80° S) are outside UTM. Where nothing is built yet there is sky on Java and flat ground on Bedrock. Bedrock
+signs keep their text but not their colour.
+
+## Walk around it in your browser
 
 Every conversion also makes a page you open in any browser, on a computer or a phone, with no Minecraft needed.
 
@@ -123,78 +216,6 @@ asks the app, which finds the place, makes an 800 by 800 block walk-through of i
 how far it has got) and opens it where you asked: at the main door if it is a building. Every place you go to is kept
 in **Your places** (a folder `place2mc places` in your home folder) and shown in gold on the app's map, so going back
 is instant. The same works from the app: pick a spot and press **Walk around it**.
-
-### place2mc Earth: any place, inside Minecraft
-
-Like WorldCraft: a Minecraft Java server where any place on Earth is built the moment someone asks for it, while
-everyone keeps playing. In the game's chat:
-
-| | |
-|---|---|
-| `!go Eiffel Tower` | build that place (an 800 by 800 block square around it) where it really is on Earth, and go there |
-| `!go 30.0444, 31.2357` | the same for a latitude and longitude |
-| `!where` | the latitude and longitude where you stand |
-| `!help` | how it works |
-
-A place someone has already been to is instant, and the map grows ahead of you: come within 128 blocks of the edge
-of a built place, walking or flying, and the place on the other side is built too (about a minute), joined on so
-roads, coasts and the sea carry on across. Players with commands on can also type
-`/function go:to {q:"Eiffel Tower"}`. For a common name, add the city: `!go Tahrir Square, Cairo` (just
-"Tahrir Square" finds the one in Baghdad first). The full address is shown when you arrive.
-
-To run it (Python, and Java 21 or newer; Minecraft 26 needs Java 25):
-
-```
-python earth.py setup "place2mc Earth"      # downloads Mojang's server; asks you to accept the Minecraft EULA
-python earth.py run "place2mc Earth"        # then join from Minecraft Java at localhost
-```
-
-Friends join at your address (port 25565, on the same Wi-Fi or with the port forwarded on your router). The window
-that runs it is also the server's console. The server gets 4 GB of memory; for more, set it up again with
-`--memory 6G` (the places already built stay).
-
-**How it fits the whole Earth in one world.** Every place goes where it is on Earth, at one block a metre
-(`earthgrid.py`): UTM, the surveyors' grid of 60 zones six degrees wide, each true to scale within 0.1 %, side by side
-along X inside Minecraft's world border. The Earth is cut into 800 by 800 block cells; asking for a place builds its
-cell (`place2mc.py --structures --grid-origin`) as structure files, every point of the map moved to where the grid
-has it, so a cell lines up with the ones next to it, and the game's own `/place template` puts them into the running
-world, 80 by 80 blocks at a time. Where two cells meet, the invisible walls that held each one's sea, rivers and
-lakes in become water.
-Heights carry on from cell to cell too: each column's height comes from the same elevation tiles at the same spot
-whichever cell asks, measured from a base that rises and falls gently between the points of a 1.6 km lattice all
-cells share, so hills stay true to the metre while a city high up (Denver, Mexico City) still fits in the world. The
-sea is at y=-49 in every cell. Out at sea, where the map has no coast, streets or buildings, the seabed in the
-elevation tiles tells it is sea. Ground deep under the surface, which no one sees, is left out (Monaco's place:
-6.4 million blocks to put in rather than 8.9). The server places every block itself (its map files are never edited behind its
-back), and every part is checked in the game once it is placed. At setup the server lists the blocks it knows
-(its own data report), and the files are written the way that version saves them, so the game loads them as they
-are rather than upgrading each block first; once a place is in, the game is told to forget its files (`/reload`), so
-its memory does not fill up place by place.
-
-**Not there yet.** The seabed can step where two cells meet (each cell works out the sea's depth from its own
-shores). Where nothing is built yet there is only sky. One place is built at a time (others wait their turn, about
-a minute each, longer when the map servers are busy). The far north and south (above 84 N, below 80 S) are outside
-UTM. Bedrock does not have it yet.
-
-### /go in the real game
-
-The Java and Bedrock worlds have `/go` too, like WorldCraft: every named building, street and area of the place is a
-function in a pack inside the world, and takes you to the same spot as the walk-through's `/go` (out of a building's
-main door, facing it).
-
-| | Java | Bedrock |
-|---|---|---|
-| go to a place | `/function go:old_main` (type `/function go:` and press Tab to see them all) | `/function go/old_main` (the suggestions list them) |
-| list the places | `/function go:list` | `/function go/list` |
-| back to the start | `/function go:start` | `/function go/start` |
-
-Names are written the way commands take them: `Café de Paris` is `cafe_de_paris`; a name in another script uses its
-English name from the map (`ميدان التحرير` with the English name Tahrir Square is `tahrir_square`), or `place_1`,
-`place_2`... if the map has none. The
-Java pack (`datapacks/place2mc_go`) is turned on in the world for Java 1.21.4 and newer; the Bedrock one
-(`behavior_packs/place2mc_go`) is applied by the world itself. Bedrock turns off achievements in any world with a
-behaviour pack, and these worlds have cheats on anyway. Worlds built into an existing world with `--world` (Java 1.18
-to 1.21.3) do not get it.
 
 The app looks names up with OpenStreetMap's Nominatim and downloads the map from the Overpass API. Both are free
 services run on donated servers with usage rules: Nominatim allows at most one request a second and no
@@ -332,7 +353,32 @@ Without step 3 the site still works: walking, building and `/go` between its pla
 The [place2mc skill](skill/place2mc/SKILL.md) teaches an AI assistant (Claude) to do all of this: make any place,
 check it, and set up a site.
 
-## Real details from the map
+## What's in a place
+
+**The world** (Java and Bedrock): streets at their real width with sidewalks, centre lines, zebra crossings and
+traffic lights; buildings at their mapped height, colours and materials, with windows, doors, roofs and furnished
+rooms on every floor; the real hills and the sea at its real depth; bridges at the right height and tunnels left
+out; street names, stop and give-way signs, bus stops and shelters, hydrants, bins and lamps from the map; car parks
+with cars; fences, walls, hedges, railways and tram lines; parks, forests and trees of the local climate; seagrass and
+kelp under water.
+
+**The walk-through** (any browser, computer or phone): moves exactly like the game (measured), creative mode to
+break and place blocks, the real sun with shadows, day and night and "now", water with reflections, swimming,
+smooth lighting, readable street signs, touch controls on phones. `/go` to any building, street or park, or through
+the app to any place on Earth; a map of the whole place (Tab) and a corner map; play together, on the same Wi-Fi
+or online: see each other, chat, build together, leave notes, race, play tag.
+
+**Online**: a public site with a globe of places: click one to walk it with whoever else is there, or press **+** to
+ask for any place on Earth. It publishes itself from this repository with GitHub Pages, and its rooms run on
+Cloudflare's free plan ([your own public site](#your-own-public-site)).
+
+**Sound and music**: footsteps for each kind of ground, birds, crickets, waves, wind, original piano music, your own
+songs from a file or from Spotify.
+
+**The map behind it**: OpenStreetMap, plus Overture Maps for buildings the map lacks, ESA WorldCover land cover,
+elevation tiles for hills and sea depth, and a world climate map.
+
+### Real details from the map
 
 **Street names.** Every crossing gets a sign for each named street there, with the real name, on a post beside the
 street and turned to face the crossing. The names are in the Java and the Bedrock world (Bedrock shows them on both
@@ -364,7 +410,7 @@ shelter with a bench. Fire hydrants, litter bins and street lamps stand where th
 
 ![The fences, brick and garden walls, rails and a house on the test map](docs/fences-walls-rails.jpg)
 
-## Real heights from laser scans (anywhere in the US)
+### Real heights from laser scans (anywhere in the US)
 
 In the US, place2mc can use the government's laser scans of the land (USGS 3DEP LiDAR, public domain): an aircraft
 measured the ground, every roof and every tree to a few centimetres. Every 1 m of every roof then sits at its measured
@@ -382,7 +428,7 @@ Example: [Franklin & Marshall College](examples/fandm), Lancaster, Pennsylvania,
 points); [walk around it](https://raw.githack.com/AstroAli5/place2mc/main/examples/fandm/Walk%20around%20Franklin%20%26%20Marshall%20College.html). On the 86 named buildings, 93.5% of the roof is within 1 m of the scan; Old Main's tower comes out 36 blocks
 tall (the scan says 36.0 m, the college archives 121 ft, 36.9 m).
 
-## Any place on Earth
+### Any climate on Earth
 
 Every place gets the climate it really has, from a world climate map: the biome, the colour of the grass and the
 leaves, sand or dry earth where nothing is mapped, and the trees that grow there.
@@ -394,6 +440,14 @@ leaves, sand or dry earth where nothing is mapped, and the trees that grow there
 | ![A road bridge over a river](docs/bridge-river.jpg) | ![A railway viaduct over a street](docs/viaduct.jpg) |
 | ![West Oakland's elevated railway, from the real map](docs/west-oakland-viaduct.jpg) | ![Monaco's harbour, 25 blocks deep](docs/deep-sea.jpg) |
 | ![Swimming in Monaco's harbour: seagrass and kelp](docs/underwater.jpg) | ![A diagonal footbridge over a river with seagrass](docs/diagonal-footbridge.jpg) |
+
+### Where the map is thin
+
+OpenStreetMap is detailed in many cities but thin in many places (African Leadership Academy has 11 of its
+buildings on it). So place2mc also reads **Overture Maps**, a free worldwide map that adds buildings found in
+aerial imagery (Microsoft, Google) and Esri's community maps, with heights, floors and roof details where known,
+and **ESA WorldCover** land cover (forest, shrubs, crops, bare ground) seen from space. It only adds what
+OpenStreetMap does not have, and never replaces it. Turn it off with `--no-overture`.
 
 ## How it works
 
@@ -412,43 +466,10 @@ flowchart LR
   BLOCKS --> BED["Bedrock .mcworld"]
   BLOCKS --> WALK["Walk-through page"]
   BLOCKS --> PICS["Pictures with the real sun"]
+  BLOCKS --> EARTH["place2mc Earth<br>parts put into a running server"]
 ```
 
-What gets built, besides streets, buildings and hills:
-
-- **Buildings** at their mapped height and in their mapped colours and materials (brick, plaster, concrete, wood,
-  green or red metal roofs), with windows, doors, floors, sloped roofs with eaves or flat roofs with rooftop units
-- **Rooms** behind the windows: inner walls with doorways, bookshelves, desks, chairs and hanging lanterns on every floor
-- **Streets** at their real width, with sidewalks, centre lines, zebra crossings, traffic lights, street lamps and
-  half slabs where a street climbs
-- **Car parks** with bay lines and parked cars; shelters and covered walkways on pillars
-- **Fences, garden walls, face-brick walls and hedges**, railway and tram tracks, benches
-- **Bridges** at the right height over rivers, roads and railways, with ramps, walls and pillars; tunnels left out
-- **Nature** in the place's own climate: parks, forests, lawns, street trees and mapped trees (oak, birch, spruce,
-  acacia, jungle), bushes and flowers by the walls, dead bushes in dry places, rivers, lakes and the sea at its depth
-
-## Use it
-
-1. Install Python 3 from [python.org](https://www.python.org/downloads/) (on Windows, tick "Add python.exe to PATH").
-2. Download this repository (green **Code** button, **Download ZIP**) and unzip it.
-3. Double-click **start-windows.bat** (Windows) or **start-mac.command** (Mac). A page opens in your browser.
-4. Search for a place or click on the map, choose the size and the edition, and press **Convert**. Or press
-   **Walk around it** to just walk there in the browser (quicker, no Minecraft files); inside, `/go` takes you
-   anywhere else. To play with friends on the same Wi-Fi, start with **play-together-windows.bat** or
-   **play-together-mac.command** instead (see [Play together](#play-together)).
-5. When it says Done:
-   - **Walk around**: press **Walk around** to walk, fly and build right in the browser (see [Controls](#controls)).
-     The file `Walk around <name>.html` in the world folder does the same on any computer or phone: just open it.
-   - **Java**: open Minecraft, go to Singleplayer, and the new world is in the list. You start on a street in the middle.
-   - **Bedrock**: press **Add to Bedrock** (on Windows, Minecraft opens and imports the world), or send the
-     `.mcworld` file to your phone or tablet and open it there.
-
-New worlds are Creative, Peaceful, always noon, with no mobs, and empty around the built square.
-
-| Edition | Works with |
-|---|---|
-| Java | 1.21.4 or newer for new worlds; 1.18 to 1.21.3 with `--world` (build into a Superflat world you made) |
-| Bedrock | 1.21.120 or newer on Windows, Android, iPhone and iPad (anything that opens a `.mcworld` file) |
+What gets built: [What's in a place](#whats-in-a-place). How the code fits together: [docs/code-map.md](docs/code-map.md).
 
 ## Command line
 
@@ -472,57 +493,23 @@ game's plain noon light (faster).
 Other options: `--osm-file map.osm` (work offline from a saved map), `--flat` (no hills), `--preview-only`,
 `--textures PATH` (a game .jar or resource pack for the pictures). `python place2mc.py --help` lists them all.
 
-## Example
+## How it's checked
 
-[`examples/ala`](examples/ala): African Leadership Academy in Johannesburg, one example among any place you choose.
-[Walk around it in your browser](https://raw.githack.com/AstroAli5/place2mc/main/examples/ala/Walk%20around%20ALA.html),
-or download `Walk around ALA.html` and open it. Its tag file shows how to make a place look more like itself
-(the school's red face-brick walls and dark green metal roofs, from campus photos and Street View).
+On every change, GitHub's computers run Mojang's own Minecraft servers ([Real game](.github/workflows/game.yml)):
+Java 1.21.4 and the newest release open place2mc's worlds and run every `/go` in them, and place2mc Earth builds
+places in Java and Bedrock servers while they run. The site is rebuilt and checked in a browser
+([Site](.github/workflows/site.yml)). In short:
 
-## What's new
+| What | Checked by | How |
+|---|---|---|
+| The worlds | Mojang's Java server; independent readers | the server opens them with no errors; every block and sign read back in both editions |
+| `/go` in the worlds | Mojang's Java server; the game's command trees | a test armour stand runs every `/function go` and the game reports where it stands |
+| place2mc Earth, Java | Mojang's Java server, 1.21.4 and newest | places built while it runs, blocks sampled, the map growing, a restart, the live map |
+| place2mc Earth, Bedrock | Bedrock Dedicated Server, newest | the same, through the pack's script; the script itself also in Node |
+| The walk-through | a browser | movement against the game's numbers, building, doors, sound, `/go`, playing together |
+| The online site | Cloudflare's own runtime; a browser | every room message and limit; the globe, notes, `/go`, new places |
 
-| Version | |
-|---|---|
-| **2.7** | place2mc Earth's heights carry on from one place to the next (no more dip at every border): the same elevation for each spot whichever place asks, measured from a gently varying base all places share; the sea at one height everywhere; open sea where the map has nothing but the seabed is deep; deep ground no one sees left out. |
-| **2.6** | place2mc Earth's map grows ahead of you: near the edge of a built place, the next one is built by itself. Each place is built on the UTM grid, so neighbours line up (along a border in Monaco, 87 % of the map carries on across it, against 19 % before) and their seas join. Sand, gravel and concrete powder with nothing under them (a gravel bridge deck) become look-alikes that stay, as the game made them fall once it put a place in. |
-| **2.5** | place2mc Earth, like WorldCraft: a Minecraft server where `!go` and any place builds it where it really is on Earth while everyone plays (UTM at one block a metre, 800 by 800 block cells, the game's `/place template`), `!go` to a place already built is instant, `!where` gives your latitude and longitude; places are written the way the server's version saves them (read from its own block list) and the game forgets each one's files once it is in, so even a dense city like Cairo goes in without stopping the server; `--memory`; checked in Mojang's server for 1.21.4 and the newest release. |
-| **2.4.1** | Checked in the real game: Mojang's Minecraft Java server (1.21.4 and the newest release) opens worlds of Monaco and of Tahrir Square in Cairo and runs every `/function go` in them, whenever the converter changes (`.github/workflows/game.yml`); it found a missing part of `level.dat` (the End's dragon fight) that 1.21.4 reported as an error, now written as a new world has it. |
-| **2.4** | `/go` in the real game, like WorldCraft: in Java `/function go:` and Tab through every building, street and area of the place (`/function go:old_main`), in Bedrock `/function go/old_main`; `go:list` and `go:start`; the same spots as the walk-through's `/go`, from packs inside the worlds. |
-| **2.3.1** | Autumn only where it really happens: leaves turn only in climates with a cold season, so deserts, hot steppes and the tropics (Cairo, Phoenix, Dubai, Singapore) stay green, while New York, Tokyo and Venice still turn; the same rule in the walk-through and the Java and Bedrock worlds. The site now shows every place in the newest walk-through, so fixes reach places made before them. |
-| **2.3** | Online, for anyone: a public site with a globe of places (click to walk, + to ask for any place on Earth, made every 3 hours by GitHub Actions), online rooms on Cloudflare's free plan; notes left at places (`/note`), races with a top-10 board (`/race`, `/board`), tag (`/tag`), the same on the Wi-Fi; a skill to make your own |
-| **2.2** | Play together: friends on the same Wi-Fi join you in any of your places (`--share`, or the play-together files); everyone sees everyone as a figure with a name, moves glide, Enter chats (bubbles over heads), building and doors are shared and kept for whoever comes later; `/name`, `/who`; friends can walk, chat, build and `/go` to your places, only your computer can make new ones |
-| **2.1** | Go anywhere, like WorldCraft: `/go` to any building, street or park (out of its main door, facing it), or through the app to any place on Earth, made in about half a minute and kept in **Your places** (gold on the app's map); `/tp`, `/places`; a map of the whole place (Tab) to search and click, and a corner map; **Walk around it** in the app; fixes: you could not step from a doorway onto a carpet, and Esc on the map paused the game |
-| **2.0** | Every kind of building has its own inside: wooden floors, cream walls, blue corridor carpet and a rug in every room in residence halls; white ceilings with light panels and carpet in offices; tiled floors in classroom buildings; green carpet in libraries; a red carpet up the aisle of chapels and theatres; open-plan desks, lab benches or lounges in the middle of big buildings; a light on every floor (top floors were dark); rooms lit in warm white, so they keep their colours (before and after: [F&M](docs/fandm-insides-before-after.jpg), [more](docs/insides-before-after.jpg)); the F&M example rebuilt |
-| **1.9** | Real floor plans for every building: rooms with doors off corridors, staircases to every floor (also inside steep roofs), lamps, real beds; doors open in the walk-through (right-click); pitch lines, goals, nets, hoops, stands, statues, bike racks and more from the map; autumn leaves for the game worlds (a Java resource pack, a Bedrock world pack) |
-| **1.8** | Real heights from laser scans in the US: every roof, tower and tree as measured; insides built for what each building is (library, chapel, pool, gym, dorm, theatre, dining hall, museum, lab, classroom); name signs at every named building and "where am I" in the walk-through; autumn leaves by date; Franklin & Marshall College as the example |
-| **1.7** | The walk-through moves exactly like the game (8 measurements, all match); creative mode to break and place blocks, with a hotbar, kept in your browser; a map of the code made with [graphify](https://github.com/Graphify-Labs/graphify) |
-| **1.6** | Spotify in the walk-through; stop and give-way signs on the right side of the road for each country, bus stops with shelters, fire hydrants, bins, street lamps where the real ones are |
-| **1.5** | Street-name signs with the real names (Java, Bedrock, walk-through); "now": the real sun this minute |
-| **1.4** | Footsteps, birds, crickets, waves, wind, original piano music, your own songs; seagrass and kelp; swimming |
-| **1.3** | The real climate everywhere; the sea at its real depth; bridges and tunnels |
-| **1.2** | This page: the time-lapse, the fly-over and a live walk-through |
-| **1.1** | The real sun and shadows in the pictures too |
-| **1.0** | Sun, shadows, lamps at night and water reflections in the walk-through; rooms behind the windows; brick walls |
-| **0.9** | Faster walking, furnished rooms, car parks, traffic lights, covered walkways, building heights from floors |
-| **0.8** | Overture buildings and ESA land cover where OpenStreetMap is thin |
-| **0.7** | Building colours and materials, and tag files to add what the map lacks |
-| **0.6** | The walk-through and the Minecraft-style textures |
-
-## Where the map is thin
-
-OpenStreetMap is detailed in many cities but thin in many places (African Leadership Academy has 11 of its
-buildings on it). So place2mc also reads **Overture Maps**, a free worldwide map that adds buildings found in
-aerial imagery (Microsoft, Google) and Esri's community maps, with heights, floors and roof details where known,
-and **ESA WorldCover** land cover (forest, shrubs, crops, bare ground) seen from space. It only adds what
-OpenStreetMap does not have, and never replaces it. Turn it off with `--no-overture`.
-
-## Roadmap
-
-[docs/ROADMAP.md](docs/ROADMAP.md): what was wrong and has been fixed, what research found about making this work
-for any place in the world, and what comes next. [docs/code-map.md](docs/code-map.md): how the code fits together,
-mapped with graphify.
-
-## How it was checked, and what was not
+The details:
 
 The worlds were read back block by block with independent readers: nbtlib and anvil-parser2 for Java,
 and for Bedrock a separate Python reader plus rusty-leveldb (the database library Arnis uses). Every block
@@ -553,18 +540,41 @@ solid. That run found that 1.21.4 missed the End's dragon fight in `level.dat`, 
 has it. place2mc Earth gets the same treatment (`tests/earth_game.py`): a test armour stand asks for Monaco, the
 cell is built and placed while the server runs, and the game reports where it landed, that the ground under it is
 solid, that blocks sampled from the structure files are there, that the game has let go of them, that a second spot
-is instant, that the place west of Monaco is built by itself once the stand goes near that edge, and that Monaco is
-still there after a restart; then a place by name from the live map. `tests/check_earth.py` compares the grid with
-PROJ, the structure files with the same place written as a world, block for block, and Monaco's place with the one
-west of it along their border: the map, and on made-up hills the ground; and a place out at sea. The servers run with
+is instant, that the place east of Monaco is built by itself once a stand goes near that edge and that every block
+of wall in the sea between the two turns to water, and that Monaco is still there after a restart; then a place by
+name from the live map. On Bedrock, `tests/bedrock_game.py` does the same with Bedrock Dedicated Server and the
+place2mc Earth pack (`/place2mc:go` and the parts' own checks, read back in the game), and
+`tests/check_bedrock_earth.py` runs the pack's script in Node against a stand-in for the game: the parts it puts in
+match the Java files block for block, and a sign in Arabic with emoji and quotes comes out exactly.
+`tests/check_earth.py` compares the grid with PROJ, the structure files with the same place written as a world, block
+for block, and Monaco's place with its neighbours along their borders: the map, the ground on made-up hills, and the
+seabed (along Monaco's east edge every sea row steps at most one block); and a place out at sea. The servers run with
 Minecraft's EULA accepted by the owner of this repository, for testing only.
 
-Not checked yet: the Bedrock worlds in the real game, walking the Java worlds in the game's own client (the server
-opened them, but nobody has played them), two real
-computers or phones playing together (the tests ran every player on one computer), the online rooms on Cloudflare
+Not checked yet: the Bedrock worlds (as files) in the real game, players on a place2mc Earth server (the tests
+ask for places from the console and with stand-ins), walking the Java worlds in the game's own client (the server
+opened them, but nobody has played them), two real computers or phones playing together (the tests ran every player on one computer), the online rooms on Cloudflare
 itself (they were run in Cloudflare's own runtime, locally), place-name search against the live Nominatim, the
 game's own textures for the pictures, Spotify actually playing, and how the walk-through feels on a real phone or
 with a real mouse.
+
+## What's new
+
+| Version | |
+|---|---|
+| **2.8** | place2mc Earth on Bedrock: Mojang's Bedrock Dedicated Server with the place2mc Earth pack, whose script takes `/place2mc:go`, `/place2mc:where` and `/place2mc:help` and builds each place part by part, checking each one; the map grows and joins as on Java (`earth.py setup FOLDER --edition bedrock`). Each place is built with a margin all round that is cut off, so the seabed, rivers and banks carry on across borders too (along Monaco's east edge every sea row steps at most a block, against 80 % stepping more before). |
+| **2.7** | place2mc Earth's heights carry on from one place to the next (no more dip at every border): the same elevation for each spot whichever place asks, measured from a gently varying base all places share; the sea at one height everywhere; open sea where the map has nothing but the seabed is deep; deep ground no one sees left out. |
+| **2.6** | place2mc Earth's map grows ahead of you: near the edge of a built place, the next one is built by itself. Each place is built on the UTM grid, so neighbours line up (along a border in Monaco, 87 % of the map carries on across it, against 19 % before) and their seas join. Sand, gravel and concrete powder with nothing under them (a gravel bridge deck) become look-alikes that stay, as the game made them fall once it put a place in. |
+| **2.5** | place2mc Earth, like WorldCraft: a Minecraft server where `!go` and any place builds it where it really is on Earth while everyone plays (UTM at one block a metre, 800 by 800 block cells, the game's `/place template`), `!go` to a place already built is instant, `!where` gives your latitude and longitude; places are written the way the server's version saves them (read from its own block list) and the game forgets each one's files once it is in, so even a dense city like Cairo goes in without stopping the server; `--memory`; checked in Mojang's server for 1.21.4 and the newest release. |
+| **2.4.1** | Checked in the real game: Mojang's Minecraft Java server (1.21.4 and the newest release) opens worlds of Monaco and of Tahrir Square in Cairo and runs every `/function go` in them, whenever the converter changes (`.github/workflows/game.yml`); it found a missing part of `level.dat` (the End's dragon fight) that 1.21.4 reported as an error, now written as a new world has it. |
+
+Every version: [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
+## Roadmap
+
+[docs/ROADMAP.md](docs/ROADMAP.md): what was wrong and has been fixed, what research found about making this work
+for any place in the world, and what comes next. [docs/code-map.md](docs/code-map.md): how the code fits together,
+mapped with graphify.
 
 ## Credits
 
@@ -592,5 +602,8 @@ with a real mouse.
 - Online rooms: [Cloudflare Workers and Durable Objects](https://developers.cloudflare.com/durable-objects/).
 - Going anywhere with `/go` and playing together were inspired by [WorldCraft](https://worldcraft.gg) and the
   [Stanford Simulator](https://stanfordsimulator.com) by Matthew Yu; no code from either is used.
+- Servers for the checks and for place2mc Earth: Mojang's own Minecraft Java server and Bedrock Dedicated Server,
+  downloaded from Mojang when you set it up; the Bedrock pack uses Mojang's stable scripting API
+  ([@minecraft/server](https://www.npmjs.com/package/@minecraft/server)).
 - No Minecraft files are included or copied. Not an official Minecraft product; not approved by or associated
   with Mojang or Microsoft.
