@@ -77,7 +77,8 @@ part's first message arrives. It sets the blocks into structures in memory (at m
 allows) and has the game put each one in whole, as `/structure load` does; the water in kelp and seagrass goes in
 with them. Then it writes the signs' text and reads 16 of the part's blocks back before it says the part is in. If
 the game cannot make structures, the script fills each column's runs of one block instead. The work runs in slices
-of 25 ms a tick, so the game keeps ticking while a place goes in. Monaco takes 50 s, about as long as on Java.
+of 25 ms a tick, so the game keeps ticking while a place goes in. On GitHub's computers Monaco takes 50 to 80 s
+(on Java 47 to 63 s), and the cell east of it, all under the sea with almost 10 million blocks, two to four minutes.
 
 ## The map grows ahead of you
 
@@ -130,3 +131,5 @@ this repository, for testing only.
 - Two cells on either side of a UTM zone's edge do not meet. Each zone is true to its own middle, and in between
   lies a strip no place maps to.
 - Bedrock signs keep their text but not their colour.
+- On Bedrock, a cell all under the sea is the slowest to go in (two to four minutes): almost all of its blocks are
+  water.

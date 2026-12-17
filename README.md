@@ -114,8 +114,8 @@ to 1.21.3) do not get it.
 ## place2mc Earth: any place, built while you play
 
 A Minecraft server where the whole Earth is one world. Ask for any place and it is built where it really is, at one
-block a metre, while everyone keeps playing. A square 800 by 800 blocks takes one to two minutes, on Java and on
-Bedrock alike, and going back is instant. Walk or fly towards the edge of a place and the next one is built ahead of
+block a metre, while everyone keeps playing. A square 800 by 800 blocks takes a minute or two (on Bedrock up to four
+for one all under the sea), and going back is instant. Walk or fly towards the edge of a place and the next one is built ahead of
 you, joined on so that streets, coasts and the sea carry on across. It works with Mojang's own servers, for
 Minecraft Java and for Bedrock.
 
@@ -160,7 +160,8 @@ Every part is checked in the game once it is in. The whole story: [docs/EARTH.md
 
 **Not there yet.** One place is built at a time (others wait their turn). The far north and south (above 84° N,
 below 80° S) are outside UTM. Where nothing is built yet there is sky on Java and flat ground on Bedrock. Bedrock
-signs keep their text but not their colour.
+signs keep their text but not their colour, and on Bedrock a place all under the sea is the slowest to go in (almost
+10 million blocks, most of them water).
 
 ## Walk around it in your browser
 
@@ -564,7 +565,7 @@ with a real mouse.
 
 | Version | |
 |---|---|
-| **2.8** | place2mc Earth on Bedrock: Mojang's Bedrock Dedicated Server with the place2mc Earth pack, whose script takes `/place2mc:go`, `/place2mc:where` and `/place2mc:help` and builds each place part by part, checking each one; the map grows and joins as on Java (`earth.py setup FOLDER --edition bedrock`). A place goes in about as fast as on Java (Monaco in 50 s): each part travels compressed (430 console messages for Monaco instead of 5,292, at about one a tick) and goes into the world whole, through structures in memory. Each place is built with a margin all round that is cut off, so the seabed, rivers and banks carry on across borders too (along Monaco's east edge every sea row steps at most a block, against 80 % stepping more before). |
+| **2.8** | place2mc Earth on Bedrock: Mojang's Bedrock Dedicated Server with the place2mc Earth pack, whose script takes `/place2mc:go`, `/place2mc:where` and `/place2mc:help` and builds each place part by part, checking each one; the map grows and joins as on Java (`earth.py setup FOLDER --edition bedrock`). A place goes in about as fast as on Java (Monaco in 50 to 80 s, against 5 to 6 minutes at first): each part travels compressed (430 console messages for Monaco instead of 5,292, at about one a tick) and goes into the world whole, through structures in memory. Each place is built with a margin all round that is cut off, so the seabed, rivers and banks carry on across borders too (along Monaco's east edge every sea row steps at most a block, against 80 % stepping more before). |
 | **2.7** | place2mc Earth's heights carry on from one place to the next (no more dip at every border): the same elevation for each spot whichever place asks, measured from a gently varying base all places share; the sea at one height everywhere; open sea where the map has nothing but the seabed is deep; deep ground no one sees left out. |
 | **2.6** | place2mc Earth's map grows ahead of you: near the edge of a built place, the next one is built by itself. Each place is built on the UTM grid, so neighbours line up (along a border in Monaco, 87 % of the map carries on across it, against 19 % before) and their seas join. Sand, gravel and concrete powder with nothing under them (a gravel bridge deck) become look-alikes that stay, as the game made them fall once it put a place in. |
 | **2.5** | place2mc Earth, like WorldCraft: a Minecraft server where `!go` and any place builds it where it really is on Earth while everyone plays (UTM at one block a metre, 800 by 800 block cells, the game's `/place template`), `!go` to a place already built is instant, `!where` gives your latitude and longitude; places are written the way the server's version saves them (read from its own block list) and the game forgets each one's files once it is in, so even a dense city like Cairo goes in without stopping the server; `--memory`; checked in Mojang's server for 1.21.4 and the newest release. |
