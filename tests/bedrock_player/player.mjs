@@ -14,9 +14,10 @@ const tell = (e) => process.stdout.write(`player ${JSON.stringify(e, (k, v) => (
 let runtimeId = null,
   spawned = false;
 
-// RakNet as the game has it (raknet-native, built when installed); the library falls back to jsp-raknet, which
-// could not reach Bedrock Dedicated Server 1.26.71 at all (no answer to its ping or its connection)
-const client = bedrock.createClient({ host, port: Number(port), username, offline: true });
+// RakNet, as a player typing the server's address joins (raknet-native, built when installed; jsp-raknet, which the
+// library falls back to, got no answer from Bedrock Dedicated Server 1.26.71). Not NetherNet: the server answers
+// that too, but it is for LAN and friends joining through Xbox, and needs Xbox's signalling.
+const client = bedrock.createClient({ host, port: Number(port), username, offline: true, transport: "raknet" });
 
 client.on("start_game", (p) => {
   runtimeId = String(p.runtime_entity_id);

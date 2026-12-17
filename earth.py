@@ -176,7 +176,8 @@ def make_target(folder):
     try:
         print("Reading the server's list of blocks...")
         run = subprocess.run(["java", "-DbundlerMainClass=net.minecraft.data.Main", "-jar", "server.jar", "--reports",
-                              "--output", "report"], cwd=folder, capture_output=True, text=True, timeout=900)
+                              "--output", "report"], cwd=folder, capture_output=True, text=True, timeout=900,
+                             stdin=subprocess.DEVNULL)
         found = sorted(out.rglob("blocks.json"))
         if not found:
             raise RuntimeError((run.stdout + run.stderr).strip()[-300:] or f"exit code {run.returncode}")
@@ -359,8 +360,15 @@ class Earth:
             run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), f"--center={clat:.7f},{clon:.7f}",
                                   "--radius", str(earthgrid.CELL // 2), f"--spawn={lat:.7f},{lon:.7f}",
                                   "--structures", str(work), "--new-world", name[:60]] + extra,
-                                 text=True, capture_output=True, timeout=BUILD_TIMEOUT)
-        except subprocess.TimeoutExpired:
+                                 text=True, capture_output=True, timeout=BUILD_TIMEOUT,
+                                 # not this window's input: on Windows a program started while another thread waits
+                                 # on that pipe for a line stops at its first look at it, until a line comes
+                                 stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as exc:
+            said = exc.stderr or exc.stdout or ""
+            said = said.decode("utf-8", "replace") if isinstance(said, bytes) else said
+            self.status(f"place2mc.py was still building {cid} after {BUILD_TIMEOUT // 60} minutes; it last said: "
+                        f"{said.strip()[-300:]!r}")
             raise ValueError(f"downloading the map took over {BUILD_TIMEOUT // 60} minutes; try again later") from None
         meta_file = work / "place.json"
         if run.returncode or not meta_file.exists():
