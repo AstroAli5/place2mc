@@ -94,7 +94,11 @@ def check(dir_, world, fails):
                 continue
             here = (int(x // 1), int(z // 1))
             server.run(f"forceload add {here[0]} {here[1]}", r"(?i)force ?load|forceloaded|already")
-            time.sleep(0.3)                          # the chunk loads before the stand arrives
+            for _ in range(40):                      # the chunk loads before the stand arrives (a busy server is slow)
+                loaded = server.run(f"execute if loaded {here[0]} {int(y)} {here[1]}", r"Test (passed|failed)", 10)
+                if loaded and loaded.group(1) == "passed":
+                    break
+                time.sleep(0.25)
             server.send(f"execute as {STAND} run function go:{name}")
             pos = server.run(f"data get entity {STAND} Pos",
                              r"entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]")
