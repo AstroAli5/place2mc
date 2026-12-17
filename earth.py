@@ -684,8 +684,8 @@ def main():
     a.add_argument("folder")
     a.add_argument("--version", default="latest", help="Minecraft version (default: the newest release; 1.21.4 or newer)")
     a.add_argument("--accept-eula", action="store_true", help=f"you accept the Minecraft EULA ({EULA})")
-    a.add_argument("--offline", action="store_true", help="online-mode=false (no Minecraft or Xbox accounts checked; "
-                                                          "for tests)")
+    a.add_argument("--offline", action="store_true", help="online-mode=false (no Minecraft or Xbox accounts checked, "
+                                                          "and on Bedrock no allow list): for test servers only")
     a.add_argument("--memory", help=f"memory for the server, e.g. 6G (default {MEMORY}; a busy server with many "
                                     "players wants more)")
     a.add_argument("--edition", choices=("java", "bedrock"), default="java",

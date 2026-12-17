@@ -104,7 +104,8 @@ ALLOW = ("Only players on the server's allow list can join: once it runs, type a
 
 def setup(folder, accept, offline=False):
     """Download Bedrock Dedicated Server into folder, set it up for place2mc Earth and add the Earth pack.
-    offline: online-mode=false, so players are not signed in with Xbox (for tests)."""
+    offline: online-mode=false, so players are not signed in with Xbox, and with it allow-list=false (the server
+    will not keep an allow list of names no one checks): for test servers no one else can reach."""
     folder = Path(folder)
     if not accept:
         answer = input(f"Bedrock Dedicated Server comes with the Minecraft EULA ({earth.EULA}) and Privacy Policy "
@@ -119,7 +120,7 @@ def setup(folder, accept, offline=False):
         version = mcserver.fetch_bedrock(folder)
         print(f"Bedrock Dedicated Server {version}")
     props = folder / "server.properties"
-    want = {**PROPERTIES, **({"online-mode": "false"} if offline else {})}
+    want = {**PROPERTIES, **({"online-mode": "false", "allow-list": "false"} if offline else {})}
     lines = props.read_text(encoding="utf-8").splitlines() if props.exists() else []
     seen = set()
     for i, line in enumerate(lines):

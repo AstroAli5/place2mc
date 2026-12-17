@@ -18,7 +18,7 @@ await import(pathToFileURL(copy).href);
 mc.startup();
 mc.tick(2);
 for (const file of parts) {
-  for (const line of readFileSync(file, "utf-8").split("\n")) {
+  for (const line of readFileSync(file, "utf-8").split(/\r?\n/)) {
     const m = line.match(/^scriptevent (\S+) ?(.*)$/);
     if (m) mc.scriptevent(m[1], m[2]);
     mc.tick(1);

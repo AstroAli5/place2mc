@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
         files = []                                     # the console commands earth.py sends for each part
         for i, t in enumerate(names):
             lines = earth_bedrock.part_messages(f"p{i}", i * 1000, -64, 0, jobs[t["name"]])
-            (tmp / f"m{i}.txt").write_text("\n".join(lines), encoding="utf-8")
+            (tmp / f"m{i}.txt").write_text("\n".join(lines), encoding="utf-8", newline="\n")
             files.append(str(tmp / f"m{i}.txt"))
         # both ways the script has: structures in memory put into the world whole, and box by box with fill
         for way, env in (("structures", {}), ("fill", {"PLACE2MC_NO_STRUCTURES": "1"})):
@@ -153,7 +153,7 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
         body = lines[k]
         j = len(body) - 40
         lines[k] = body[:j] + ("A" if body[j] != "A" else "B") + body[j + 1:]
-        (tmp / "bad.txt").write_text("\n".join(lines), encoding="utf-8")
+        (tmp / "bad.txt").write_text("\n".join(lines), encoding="utf-8", newline="\n")
         bad_run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
                                   str(HERE / "bedrock_earth" / "scripts" / "main.js"), str(tmp / "bad_out.txt"),
                                   str(tmp / "bad.txt")], text=True, capture_output=True)
@@ -200,7 +200,8 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
         sign = {"size": [1, 1, 1], "palette": [["minecraft:standing_sign", {"ground_sign_direction": 0}, 0]],
                 "boxes": place2mc._b64(0, 0, 0, 0, 0, 0, 0), "checks": [],
                 "signs": [[0, 0, 0, 'Café @a [x]\nميدان التحرير\n🌍 "quoted" \\ end', "black"]]}
-        (tmp / "sign.msg").write_text("\n".join(earth_bedrock.part_messages("s", 0, -64, 0, sign)), encoding="utf-8")
+        (tmp / "sign.msg").write_text("\n".join(earth_bedrock.part_messages("s", 0, -64, 0, sign)), encoding="utf-8",
+                                      newline="\n")
         run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
                               str(HERE / "bedrock_earth" / "scripts" / "main.js"), str(tmp / "sign.txt"),
                               str(tmp / "sign.msg")], text=True, capture_output=True)
