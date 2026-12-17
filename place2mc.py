@@ -540,8 +540,13 @@ def decode_terrarium(rgb):
     return rgb[..., 0] * 256 + rgb[..., 1] + rgb[..., 2] / 256 - 32768
 
 
+_TILES = {}                                            # tiles fetched in this run, by (z, x, y)
+
+
 def fetch_tile(z, x, y, cache_dir):
     """One elevation tile as an RGB array. Kept in cache_dir so the same area is only downloaded once."""
+    if (z, x, y) in _TILES:
+        return _TILES[(z, x, y)]
     path = Path(cache_dir) / str(z) / str(x) / f"{y}.png" if cache_dir else None
     if path and path.exists():
         return np.array(Image.open(path).convert("RGB"))
@@ -551,7 +556,8 @@ def fetch_tile(z, x, y, cache_dir):
     if path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    return np.array(Image.open(io.BytesIO(data)).convert("RGB"))
+    _TILES[(z, x, y)] = np.array(Image.open(io.BytesIO(data)).convert("RGB"))
+    return _TILES[(z, x, y)]
 
 
 def elevation_grid(lat0, lon0, size, cache_dir=None, zoom=TILE_ZOOM, fetch=fetch_tile, latlon=None):
@@ -565,6 +571,12 @@ def elevation_grid(lat0, lon0, size, cache_dir=None, zoom=TILE_ZOOM, fetch=fetch
         lons = (lon0 + offsets / m_lon)[None, :]       # one per column (x, west to east)
     else:
         lats, lons = latlon
+    return sample_elevation(lats, lons, cache_dir, zoom, fetch)
+
+
+def sample_elevation(lats, lons, cache_dir=None, zoom=TILE_ZOOM, fetch=fetch_tile):
+    """Height in metres at latitudes and longitudes (arrays that broadcast together), from the elevation tiles at a
+    zoom: bilinear between the tiles' pixels."""
     n = 2 ** zoom
     gx = (lons + 180) / 360 * n * 256 - 0.5            # global pixel position, measured from pixel centres
     lat_r = np.radians(lats)
@@ -639,6 +651,76 @@ def make_terrain(lat, lon, size, ground, cache_dir=None, fetch=fetch_tile, elev=
     print(f"Hills: {elev.min():.0f} m to {elev.max():.0f} m above sea level "
           f"({int(layers.max() - layers.min())} blocks from lowest to highest point)")
     return layers, sea_level, depth
+
+
+# Earth cells (earth.py): heights that carry on from one cell into the next
+EARTH_MARGIN = 8              # columns of heights read beyond each side of a cell, so the smoothing agrees at its edges
+BASE_STEP, BASE_REACH, BASE_ZOOM = 1600, 1600, 11     # the lattice of base heights, in blocks; tiles of ~75 m pixels
+KNEE, SQUEEZE = 160, 0.35     # metres above the base kept as they are; above that, this share of each metre
+EARTH_LIFT = 12               # every Earth cell is lifted this much (room for the sea), so all have the sea at y=-49
+EARTH_KEEP = 6                # solid ground kept under the lowest top around a column; deeper is left out
+
+
+def hollow(vol, top, keep=EARTH_KEEP):
+    """Earth cells: stone and dirt more than `keep` blocks under the lowest ground top of a column and its neighbours
+    are left out (but the bedrock floor), since no one sees them and they would be millions of blocks to place.
+    top: the layer of each column's ground (or sea bed, or building base). Returns how many were left out."""
+    floor = local_min(top, 1) - keep
+    count = 0
+    for y in range(1, int(floor.max()) if floor.size else 1):
+        deep = (y < floor) & np.isin(vol[y], (STONE, DIRT))
+        vol[y][deep] = AIR
+        count += int(deep.sum())
+    return count
+
+
+def earth_base(origin, size, cache_dir=None, fetch=fetch_tile):
+    """The height in metres an Earth cell's ground is measured from, for every column: at each point of a lattice
+    every BASE_STEP blocks (the same points for all cells), the lowest tenth of the ground within BASE_REACH of it
+    (the sea counts as 0, so a coast's base is sea level), and straight lines in between. A cell lies inside one
+    square of the lattice, so it needs that square's four corners, and two cells next to each other agree on the
+    base along their edge. Hills are kept to the metre above it; a city high up stays within the world's height."""
+    eg = earthgrid_module()
+    ox, oz = origin
+    zone = eg.zone_at(ox)
+    x0, z0 = math.floor(ox / BASE_STEP) * BASE_STEP, math.floor(oz / BASE_STEP) * BASE_STEP
+    reach = np.arange(-BASE_REACH, BASE_REACH + 1, 100)
+    corner = {}
+    for cx in (x0, x0 + BASE_STEP):
+        for cz in (z0, z0 + BASE_STEP):
+            gx, gz = np.meshgrid(cx + reach, cz + reach)
+            la, lo = eg.latlon_array(gx - (zone - 30.5) * eg.ZONE_WIDTH + eg.E0, -gz, zone)
+            heights = sample_elevation(la, lo, cache_dir, BASE_ZOOM, fetch)
+            corner[cx, cz] = max(0.0, float(np.percentile(np.maximum(heights, 0), 10)))
+    fx = ((ox + np.arange(size) + 0.5 - x0) / BASE_STEP)[None, :]
+    fz = ((oz + np.arange(size) + 0.5 - z0) / BASE_STEP)[:, None]
+    nw, ne = corner[x0, z0], corner[x0 + BASE_STEP, z0]
+    sw, se = corner[x0, z0 + BASE_STEP], corner[x0 + BASE_STEP, z0 + BASE_STEP]
+    return (nw * (1 - fx) + ne * fx) * (1 - fz) + (sw * (1 - fx) + se * fx) * fz
+
+
+def make_terrain_earth(origin, size, ground, cache_dir=None, fetch=fetch_tile):
+    """(layers, sea_level, depth) for an Earth cell (north-west corner at Minecraft origin), made to meet the cells
+    next to it: each column's height comes from the same tiles at the same place whichever cell asks, smoothed over
+    a margin beyond the cell, and is measured from earth_base. The sea's surface is y=-61 in every cell, and there
+    is no slope down to it at the edges. None if the elevation data cannot be had."""
+    eg = earthgrid_module()
+    m = EARTH_MARGIN
+    try:
+        la, lo = eg.cell_latlon((origin[0] - m, origin[1] - m), size + 2 * m)
+        elev = sample_elevation(la, lo, cache_dir, fetch=fetch)
+        base = earth_base(origin, size, cache_dir, fetch)
+    except Exception as exc:
+        print(f"Could not get elevation data ({exc}); building on flat ground instead.")
+        return None
+    elev = box_blur(box_blur(elev, 2), 2)[m:-m, m:-m]
+    rel = elev - base
+    rel = np.where(rel > KNEE, KNEE + (rel - KNEE) * SQUEEZE, rel)
+    layers = GROUND + np.round(np.clip(rel, 0, MAX_RELIEF)).astype(np.int32)
+    depth = np.where(ground == S_SEA, np.clip(-elev, 0, None), 0.0)
+    print(f"Hills: {elev.min():.0f} m to {elev.max():.0f} m above sea level, measured from {base.min():.0f} to "
+          f"{base.max():.0f} m ({int(layers.max() - layers.min())} blocks from lowest to highest point)")
+    return layers, GROUND, depth
 
 
 def open_maybe_compressed(path):
@@ -939,6 +1021,26 @@ def earthgrid_module():
     sys.path.insert(0, str(Path(__file__).resolve().parent))          # earthgrid.py sits next to this file
     import earthgrid
     return earthgrid
+
+
+def open_sea(ground, lat, lon, size, grid=None, cache_dir=None, fetch=fetch_tile):
+    """Out at sea the map has no coast to tell sea from land, and no streets or buildings. There, if the elevation
+    tiles put most of the area more than 5 m below sea level, it is sea: what is left of the ground becomes sea.
+    (Land below sea level, like a polder, has streets and fields on the map, so it is not taken for sea.)"""
+    try:
+        if grid:
+            la, lo = earthgrid_module().cell_latlon(grid, size)
+            heights = sample_elevation(la, lo, cache_dir, fetch=fetch)
+        else:
+            heights = elevation_grid(lat, lon, size, cache_dir, fetch=fetch)
+    except Exception as exc:
+        print(f"Could not get elevation data to tell sea from land ({exc})")
+        return False
+    if np.median(heights) >= -5:
+        return False
+    ground[ground == S_GRASS] = S_SEA
+    print(f"Open sea: no coast, streets or buildings on the map, and the seabed is {-np.median(heights):.0f} m down")
+    return True
 
 
 def grid_warp(elements, lat0, lon0, size, origin):
@@ -3266,7 +3368,7 @@ def plant_measured_tree(vol, z, x, height, crown, rng, base, conifer=False):
     vol[top, z, x] = leaves
 
 
-def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None, deep_water=True, lidar=None):
+def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None, deep_water=True, lidar=None, lift=None):
     """Turn the 2D maps into a 3D array of block numbers: vol[layer, z, x].
     terrain: None for flat ground, or (layer of the top block of every column, layer of the sea surface).
     details: build_map.details (fences, walls, hedges, rails and benches), or None to leave them out.
@@ -3307,10 +3409,15 @@ def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None,
             real = np.maximum(np.asarray(terrain[2], dtype=float), 2)
             depth = np.where(sea, np.minimum(depth, real) if sea.any() and real[sea].max() > 2 else depth, depth)
         depth = np.where(water, np.round(depth), 0).astype(np.int32)
-        lift = max(0, int((depth - (level - 1))[water].max()))
+        if lift is None:
+            lift = max(0, int((depth - (level - 1))[water].max()))
+        else:                                  # a lift fixed beforehand (Earth cells): water no deeper than it allows
+            depth = np.minimum(depth, level - 1 + lift)
         g, level, sea_level = g + lift, level + lift, sea_level + lift
         bed = np.where(water, level - depth, level - 2)
     else:
+        if lift:
+            g, level, sea_level = g + lift, level + lift, sea_level + lift
         bed = np.where(sea, np.minimum(g, sea_level - 2), level - 2)
     bed = np.clip(bed, 1, None)
     level[water] = np.maximum(level[water], bed[water] + 1)
@@ -4063,6 +4170,7 @@ def build_volume(ground, bmap, specs, trees, seed=0, terrain=None, details=None,
                           "seagrass": water_life["seagrass"], "kelp stalks": water_life["kelp"],
                           "street-name signs": street_signs, "building name signs": named_signs, "street lamps from the map": real_lamps, **placed}
     build_volume.surface = np.where(water, level, top_of_ground)
+    build_volume.ground_top, build_volume.sea_level = top_of_ground, sea_level
     fix_beds(vol)
     hanging = (vol[:-1] == CEILING_LAMP) & (vol[1:] == AIR)        # a hanging lamp needs something to hang from
     vol[:-1][hanging] = AIR
@@ -4779,12 +4887,17 @@ def main():
         lidar, extra = prepare_lidar(args.lidar, lat, lon, size, ground, bmap, specs)
         print(f"LiDAR: {lidar['points'] or 0:,} laser points, {len(lidar['trees'])} trees, "
               f"{int(np.isfinite(lidar['roof']).sum()):,} roof cells measured, {extra} buildings the map lacks")
-    terrain = None if args.flat else make_terrain(lat, lon, size, ground, args.tile_cache,
-                                                  elev=lidar["dtm"] if lidar is not None else None,
-                                                  latlon=earthgrid_module().cell_latlon(grid, size) if grid else None)
+    if not args.flat and not counts["coastlines"] and counts["buildings"] + counts["roads"] == 0 and lidar is None:
+        open_sea(ground, lat, lon, size, grid, args.tile_cache)
+    if args.flat:
+        terrain = None
+    elif grid:                                # an Earth cell: heights that carry on into the cells next to it
+        terrain = make_terrain_earth(grid, size, ground, args.tile_cache)
+    else:
+        terrain = make_terrain(lat, lon, size, ground, args.tile_cache, elev=lidar["dtm"] if lidar is not None else None)
     vol, planted = build_volume(ground, bmap, specs, trees, terrain=terrain, details=build_map.details,
                                 deep_water=args.creating or not args.world,   # an existing world keeps its sea at y=-61
-                                lidar=lidar)
+                                lidar=lidar, lift=EARTH_LIFT if grid else None)
     print("Added " + ", ".join(f"{v} {k}" for k, v in build_volume.stats.items()) + ".")
     print(f"Tallest point: y={Y_MIN + int(np.flatnonzero(vol.reshape(vol.shape[0], -1).any(axis=1))[-1])}")
 
@@ -4832,13 +4945,16 @@ def main():
     go_game = gopack.places(go, ground.shape[0], Y_MIN, gopack.aliases_from(elements))
     if args.structures:                       # place2mc Earth: the area as structure files, and what earth.py needs
         target = json.loads(Path(args.structures_target).read_text(encoding="utf-8")) if args.structures_target else None
+        if grid:
+            print(f"Left out {hollow(vol, build_volume.ground_top):,} blocks of deep ground no one sees")
         tiles = write_structures(vol, out_dir / "structure", getattr(build_volume, "signs", ()), target=target)
         standable, feet = standable_ground(vol, ground, build_volume.surface)
         np.save(out_dir / "stand.npy", np.where(standable, feet, -1).astype(np.int16))
         np.save(out_dir / "ground.npy", ground.astype(np.uint8))           # what the ground is, column by column
+        np.save(out_dir / "surface.npy", build_volume.surface.astype(np.int16))   # the layer of its top, likewise
         meta = {"name": label, "lat": lat, "lon": lon, "size": [int(vol.shape[2]), int(vol.shape[1])],
                 "y_min": Y_MIN, "tile": STRUCTURE_TILE, "tiles": tiles,
-                "spawn": [int(v) for v in spawn], "climate": climate["code"],
+                "spawn": [int(v) for v in spawn], "climate": climate["code"], "sea_y": Y_MIN + int(build_volume.sea_level),
                 "go": [[n, k, int(x), int(y), int(z), int(b)] for n, k, x, y, z, b in go]}
         (out_dir / "place.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         print(f"Structures: {len(tiles)} files in {out_dir / 'structure'}")

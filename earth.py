@@ -47,7 +47,6 @@ NEAR, WATCH_SECONDS, EXPLORER = 128, 5, "place2mc_explorer"
 RETRY_SECONDS = 600                             # a place that could not be built is not tried again sooner
 SIDES = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
 COORD = re.compile(r"\]: (?:System chat: )?(.{1,40}) has the following entity data: (-?[\d.E-]+)d$")
-SEA_TOP = -61                                   # the sea's surface in every place (place2mc: y=-61, as Superflat)
 PACK = "place2mc_earth"
 EULA = "https://aka.ms/MinecraftEULA"
 CHAT = re.compile(r"\]: (?:\[Not Secure\] )?<([^>]{1,40})> !(go|where|help)\b ?(.*)$")
@@ -383,7 +382,7 @@ class Earth:
             state = load_state(self.folder)
             state["cells"][cid] = {"name": name, "lat": clat, "lon": clon, "origin": [ox, oz], "y_min": meta["y_min"],
                                    "tiles": len(tiles), "built": int(time.time()), "seconds": round(time.time() - t),
-                                   "grid": True}
+                                   "grid": True, "sea_y": meta.get("sea_y", -61)}
             save_state(self.folder, state)
         self.status(f"built {cid} ({name}): {len(tiles)} parts in {time.time() - t:.0f} s")
         self.join(cell)
@@ -405,8 +404,9 @@ class Earth:
                 z = oz if dj < 0 else oz + c - 1
                 box = (ox, min(z, z + dj), ox + c - 1, max(z, z + dj))
             x1, z1, x2, z2 = box
+            sea_y = min(built[earthgrid.cell_id(cell)].get("sea_y", -61), built[earthgrid.cell_id(other)].get("sea_y", -61))
             s.run(f"forceload add {x1} {z1} {x2} {z2}", r"(?i)marked|force ?load", 60)
-            m = s.run(f"fill {x1} -64 {z1} {x2} {SEA_TOP} {z2} minecraft:water replace minecraft:barrier",
+            m = s.run(f"fill {x1} -64 {z1} {x2} {sea_y} {z2} minecraft:water replace minecraft:barrier",
                       r"(?i)filled (\d+)|no blocks", 60)
             s.run(f"forceload remove {x1} {z1} {x2} {z2}", r"(?i)unmarked|force ?load|no longer", 60)
             water = int(m.group(1)) if m and m.group(1) else 0

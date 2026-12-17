@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 2.6" src="https://img.shields.io/badge/version-2.6-ff8a3d">
+  <img alt="Version 2.7" src="https://img.shields.io/badge/version-2.7-ff8a3d">
   <img alt="Java 1.21.4+" src="https://img.shields.io/badge/Minecraft%20Java-1.21.4%2B-62b47a">
   <img alt="Bedrock 1.21.120+" src="https://img.shields.io/badge/Bedrock-1.21.120%2B-3c8527">
   <img alt="Walk-through in any browser" src="https://img.shields.io/badge/walk--through-any%20browser-e8833a">
@@ -158,15 +158,20 @@ that runs it is also the server's console. The server gets 4 GB of memory; for m
 along X inside Minecraft's world border. The Earth is cut into 800 by 800 block cells; asking for a place builds its
 cell (`place2mc.py --structures --grid-origin`) as structure files, every point of the map moved to where the grid
 has it, so a cell lines up with the ones next to it, and the game's own `/place template` puts them into the running
-world, 80 by 80 blocks at a time. Where two cells meet, the invisible walls that held each one's sea in become water. The server places every block itself (its map files are never edited behind its
+world, 80 by 80 blocks at a time. Where two cells meet, the invisible walls that held each one's sea in become water.
+Heights carry on from cell to cell too: each column's height comes from the same elevation tiles at the same spot
+whichever cell asks, measured from a base that rises and falls gently between the points of a 1.6 km lattice all
+cells share, so hills stay true to the metre while a city high up (Denver, Mexico City) still fits in the world. The
+sea is at y=-49 in every cell. Out at sea, where the map has no coast, streets or buildings, the seabed in the
+elevation tiles tells it is sea. Ground deep under the surface, which no one sees, is left out (Monaco's place:
+6.4 million blocks to put in rather than 8.9). The server places every block itself (its map files are never edited behind its
 back), and every part is checked in the game once it is placed. At setup the server lists the blocks it knows
 (its own data report), and the files are written the way that version saves them, so the game loads them as they
 are rather than upgrading each block first; once a place is in, the game is told to forget its files (`/reload`), so
 its memory does not fill up place by place.
 
-**Not there yet.** Heights: each cell's ground still slopes down to the same level along its edges, so in hilly
-places two cells meet in a dip rather than carrying the hills across. A river keeps its invisible walls where two
-cells meet. Where nothing is built yet there is only sky. One place is built at a time (others wait their turn, about
+**Not there yet.** A river keeps its invisible walls where two cells meet, and the seabed can step there (each cell
+works out the sea's depth from its own shores). Where nothing is built yet there is only sky. One place is built at a time (others wait their turn, about
 a minute each, longer when the map servers are busy). The far north and south (above 84 N, below 80 S) are outside
 UTM. Bedrock does not have it yet.
 
@@ -477,6 +482,7 @@ or download `Walk around ALA.html` and open it. Its tag file shows how to make a
 
 | Version | |
 |---|---|
+| **2.7** | place2mc Earth's heights carry on from one place to the next (no more dip at every border): the same elevation for each spot whichever place asks, measured from a gently varying base all places share; the sea at one height everywhere; open sea where the map has nothing but the seabed is deep; deep ground no one sees left out. |
 | **2.6** | place2mc Earth's map grows ahead of you: near the edge of a built place, the next one is built by itself. Each place is built on the UTM grid, so neighbours line up (along a border in Monaco, 87 % of the map carries on across it, against 19 % before) and their seas join. Sand, gravel and concrete powder with nothing under them (a gravel bridge deck) become look-alikes that stay, as the game made them fall once it put a place in. |
 | **2.5** | place2mc Earth, like WorldCraft: a Minecraft server where `!go` and any place builds it where it really is on Earth while everyone plays (UTM at one block a metre, 800 by 800 block cells, the game's `/place template`), `!go` to a place already built is instant, `!where` gives your latitude and longitude; places are written the way the server's version saves them (read from its own block list) and the game forgets each one's files once it is in, so even a dense city like Cairo goes in without stopping the server; `--memory`; checked in Mojang's server for 1.21.4 and the newest release. |
 | **2.4.1** | Checked in the real game: Mojang's Minecraft Java server (1.21.4 and the newest release) opens worlds of Monaco and of Tahrir Square in Cairo and runs every `/function go` in them, whenever the converter changes (`.github/workflows/game.yml`); it found a missing part of `level.dat` (the End's dragon fight) that 1.21.4 reported as an error, now written as a new world has it. |
@@ -549,7 +555,7 @@ solid, that blocks sampled from the structure files are there, that the game has
 is instant, that the place west of Monaco is built by itself once the stand goes near that edge, and that Monaco is
 still there after a restart; then a place by name from the live map. `tests/check_earth.py` compares the grid with
 PROJ, the structure files with the same place written as a world, block for block, and Monaco's place with the one
-west of it along their border. The servers run with
+west of it along their border: the map, and on made-up hills the ground; and a place out at sea. The servers run with
 Minecraft's EULA accepted by the owner of this repository, for testing only.
 
 Not checked yet: the Bedrock worlds in the real game, walking the Java worlds in the game's own client (the server

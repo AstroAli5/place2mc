@@ -226,5 +226,60 @@ with tempfile.TemporaryDirectory(prefix="place2mc-cells-") as tmp:
           f"Monaco's cell and the one west of it meet: {agree[True]:.0%} of the map along their border carries on "
           f"across it (built without the grid: {agree[False]:.0%})")
 
+# ------------------------------------------------------------------ heights carry on from cell to cell; open sea
+from PIL import Image  # noqa: E402
+
+
+def made_up_tiles(folder, south=43.70):
+    """Elevation tiles (the tile cache's z/x/y.png) of a made-up land: smooth hills 20 to 160 m high, and sea 50 m
+    deep south of a line. The same land at every zoom, so the cells' base and their hills come from one landscape."""
+    for zoom in (place2mc.BASE_ZOOM, place2mc.TILE_ZOOM):
+        n = 2 ** zoom
+        tx = lambda lon: int((lon + 180) / 360 * n)
+        ty = lambda lat: int((1 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2 * n)
+        for x in range(tx(7.34), tx(7.50) + 1):
+            for y in range(ty(43.80), ty(43.62) + 1):
+                gx, gy = np.meshgrid(x * 256 + np.arange(256) + 0.5, y * 256 + np.arange(256) + 0.5)
+                lon = gx / (n * 256) * 360 - 180
+                lat = np.degrees(np.arctan(np.sinh(math.pi * (1 - 2 * gy / (n * 256)))))
+                h = np.where(lat < south, -50.0, 90 + 40 * np.sin(np.radians(lon) * 600) + 30 * np.cos(np.radians(lat) * 500))
+                v = h + 32768
+                rgb = np.stack([v // 256, np.floor(v) % 256, np.floor((v % 1) * 256)], -1).astype(np.uint8)
+                out = Path(folder) / str(zoom) / str(x) / f"{y}.png"
+                out.parent.mkdir(parents=True, exist_ok=True)
+                Image.fromarray(rgb, "RGB").save(out)
+
+
+def cell_with_hills(cell, folder, tiles):
+    co = g.cell_origin(cell)
+    la, lo = g.cell_centre(cell)
+    run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), "--osm-file", osm, f"--center={la:.7f},{lo:.7f}",
+                          "--radius", "400", "--no-overture", "--tile-cache", str(tiles), "--structures", str(folder),
+                          "--new-world", "c", f"--grid-origin={co[0]},{co[1]}"], text=True, capture_output=True)
+    if run.returncode:
+        print(run.stdout[-800:] + run.stderr[-800:])
+        return None, None
+    return np.load(Path(folder) / "surface.npy"), np.load(Path(folder) / "ground.npy")
+
+
+with tempfile.TemporaryDirectory(prefix="place2mc-hills-") as tmp:
+    tiles = Path(tmp) / "tiles"
+    made_up_tiles(tiles)
+    (sa, ga), (sw, gw) = cell_with_hills(A, Path(tmp) / "a", tiles), cell_with_hills((A[0] - 1, A[1]), Path(tmp) / "w", tiles)
+    if sa is None or sw is None:
+        check(False, "the cells with hills build")
+    else:
+        rows = (ga[:, 0] == gw[:, -1]) & (ga[:, 0] != place2mc.S_SEA)            # the same ground either side
+        step = np.abs(sa[:, 0].astype(int) - sw[:, -1].astype(int))[rows]
+        inside = np.abs(np.diff(sa[:, :2].astype(int), axis=1))[rows]           # a step inside one cell, for scale
+        up = (sa[:, 0][rows] - place2mc.GROUND).mean()
+        check(rows.sum() > 200 and (step <= 2).mean() >= 0.9 and up > 10,
+              f"with hills, the ground carries on across the border: {(step <= 2).mean():.0%} of {rows.sum()} rows step "
+              f"2 blocks or less (inside a cell: {(inside <= 2).mean():.0%}), {up:.0f} blocks up on average, no dip")
+    _, gs = cell_with_hills((A[0], A[1] + 7), Path(tmp) / "s", tiles)       # 5.6 km south: out at sea
+    check(gs is not None and (gs == place2mc.S_SEA).mean() > 0.99,
+          f"out at sea, with nothing on the map, the seabed makes it sea: "
+          f"{(gs == place2mc.S_SEA).mean():.0%} of the cell" if gs is not None else "the sea cell builds")
+
 print(f"\n{len(fails)} failed" if fails else "\nall Earth checks pass")
 sys.exit(1 if fails else 0)
