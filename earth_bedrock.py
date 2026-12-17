@@ -96,7 +96,9 @@ class BedrockEarth(earth.Earth):
     def __init__(self, folder):
         self.folder = Path(folder)
         self.target = None
-        exe = "bedrock_server.exe" if (self.folder / "bedrock_server.exe").exists() else "./bedrock_server"
+        name = "bedrock_server.exe" if (self.folder / "bedrock_server.exe").exists() else "bedrock_server"
+        # the full path: Windows looks for a program in the folder Python runs in, not the one it is started in
+        exe = str((self.folder / name).resolve())
         self.server = mcserver.Server(None, self.folder, cmd=[exe], env={"LD_LIBRARY_PATH": "."})
         self._common()
         self.where_at, self.where_time = {}, 0.0
