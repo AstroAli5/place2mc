@@ -41,6 +41,12 @@ MEMORY = "4G"                                   # the server's memory unless set
 # The game keeps every structure file it has placed in memory until /reload (a dense city is tens of millions of
 # blocks): after this many blocks, and after each place, it is told to let go of them.
 RELEASE_BLOCKS = 3_000_000
+# The map grows ahead of everyone: whoever comes this close to the edge of a built place gets the place next to it
+# built. Players, and entities tagged place2mc_explorer (tests). Checked every WATCH_SECONDS.
+NEAR, WATCH_SECONDS, EXPLORER = 128, 5, "place2mc_explorer"
+SIDES = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+COORD = re.compile(r"\]: (?:System chat: )?(.{1,40}) has the following entity data: (-?[\d.E-]+)d$")
+SEA_TOP = -61                                   # the sea's surface in every place (place2mc: y=-61, as Superflat)
 PACK = "place2mc_earth"
 EULA = "https://aka.ms/MinecraftEULA"
 CHAT = re.compile(r"\]: (?:\[Not Secure\] )?<([^>]{1,40})> !(go|where|help)\b ?(.*)$")
@@ -279,6 +285,7 @@ class Earth:
         self.server = mcserver.Server((self.folder / "server.jar").resolve(), self.folder,
                                       memory=load_state(self.folder).get("memory") or MEMORY)
         self.jobs, self.n, self.held = queue.Queue(), 0, 0
+        self.growing, self.quiet_until = set(), 0.0       # cells queued to grow; until when watch()'s answers are hidden
         # go:to tags whoever ran it place2mc_<this run>_<n> for its job, and takes the tag off after: tags stay on
         # players and entities across restarts, so a number used in an earlier run must never come round again
         self.session = format(int(time.time()) % 36 ** 6, "x")
@@ -305,6 +312,7 @@ class Earth:
         say(self.server, who, f"Building {name}... (about a minute)")
         t = time.time()
         extra = os.environ.get("PLACE2MC_EXTRA", "").split()      # tests: a saved map instead of downloading
+        extra += [f"--grid-origin={ox},{oz}"]                       # on the UTM grid, so it joins its neighbours
         if self.target:
             extra += ["--structures-target", str(self.target.resolve())]
         try:                                     # a map server that never answers must not hold up everyone after
@@ -357,9 +365,90 @@ class Earth:
         with self.lock:
             state = load_state(self.folder)
             state["cells"][cid] = {"name": name, "lat": clat, "lon": clon, "origin": [ox, oz], "y_min": meta["y_min"],
-                                   "tiles": len(tiles), "built": int(time.time()), "seconds": round(time.time() - t)}
+                                   "tiles": len(tiles), "built": int(time.time()), "seconds": round(time.time() - t),
+                                   "grid": True}
             save_state(self.folder, state)
         self.status(f"built {cid} ({name}): {len(tiles)} parts in {time.time() - t:.0f} s")
+        self.join(cell)
+
+    def join(self, cell):
+        """Where a place meets one built before it, the sea runs on: the invisible walls that held each one's sea in
+        along their shared edge become water (only up to the sea's surface; a river's walls stay)."""
+        built = load_state(self.folder)["cells"]
+        ox, oz = earthgrid.cell_origin(cell)
+        c, s = earthgrid.CELL, self.server
+        for side, (di, dj) in SIDES.items():
+            other = (cell[0] + di, cell[1] + dj)
+            if earthgrid.cell_id(other) not in built:
+                continue
+            if di:                                     # a north-south edge: the two columns either side of it
+                x = ox if di < 0 else ox + c - 1
+                box = (min(x, x + di), oz, max(x, x + di), oz + c - 1)
+            else:
+                z = oz if dj < 0 else oz + c - 1
+                box = (ox, min(z, z + dj), ox + c - 1, max(z, z + dj))
+            x1, z1, x2, z2 = box
+            s.run(f"forceload add {x1} {z1} {x2} {z2}", r"(?i)marked|force ?load", 60)
+            m = s.run(f"fill {x1} -64 {z1} {x2} {SEA_TOP} {z2} minecraft:water replace minecraft:barrier",
+                      r"(?i)filled (\d+)|no blocks", 60)
+            s.run(f"forceload remove {x1} {z1} {x2} {z2}", r"(?i)unmarked|force ?load|no longer", 60)
+            water = int(m.group(1)) if m and m.group(1) else 0
+            self.status(f"joined {earthgrid.cell_id(cell)} and {earthgrid.cell_id(other)} ({side}): "
+                        f"{water} blocks of wall in the sea between them are water now")
+
+    def grow(self, who, cell, side):
+        """Build the place next to one someone is near the edge of (no one is moved)."""
+        cid = earthgrid.cell_id(cell)
+        try:
+            if cid in load_state(self.folder)["cells"]:
+                return
+            clat, clon = earthgrid.cell_centre(cell)
+            say(self.server, who, f"The map {side} of you is being built...")
+            self.build(cell, clat, clon, who, f"{clat:.4f}, {clon:.4f}")
+            say(self.server, who, f"The map {side} of you is ready.")
+        finally:
+            self.growing.discard(cid)
+
+    def watch(self):
+        """Every few seconds: where everyone is. Someone within NEAR blocks of the edge of a built place gets the
+        place on the other side built, so the map grows ahead of them as they walk or fly."""
+        s = self.server
+        while s.alive():
+            time.sleep(WATCH_SECONDS)
+            try:
+                at = len(s.log)
+                self.quiet_until = time.time() + 3            # these answers are not shown in this window
+                for axis in (0, 2):
+                    for who in ("@a", f"@e[tag={EXPLORER}]"):
+                        s.send(f"execute as {who} run data get entity @s Pos[{axis}]")
+                done = s.run("time query gametime", r"time is \d+", 30)
+                if done is None:
+                    continue
+                xs, zs = {}, {}
+                for line in s.log[at:]:
+                    m = COORD.search(line or "")
+                    if m:
+                        (zs if m.group(1) in xs and m.group(1) not in zs else xs)[m.group(1)] = float(m.group(2))
+                built = load_state(self.folder)["cells"]
+                for name, x in xs.items():
+                    if name not in zs:
+                        continue
+                    cell = earthgrid.cell_of(x, zs[name])
+                    if earthgrid.cell_id(cell) not in built:
+                        continue                              # the lobby, or nowhere built
+                    ox, oz = earthgrid.cell_origin(cell)
+                    room = {"west": x - ox, "east": ox + earthgrid.CELL - x, "north": zs[name] - oz,
+                            "south": oz + earthgrid.CELL - zs[name]}
+                    for side, (di, dj) in SIDES.items():
+                        other = (cell[0] + di, cell[1] + dj)
+                        oid = earthgrid.cell_id(other)
+                        if room[side] < NEAR and oid not in built and oid not in self.growing and len(self.growing) < 4:
+                            self.growing.add(oid)
+                            target = name if re.fullmatch(r"[A-Za-z0-9_]{1,16}", name) else f"@e[tag={EXPLORER},limit=1]"
+                            self.jobs.put(("grow", target, (other, side)))
+                            self.status(f"{name} is near the {side} edge of {earthgrid.cell_id(cell)}: building {oid}")
+            except Exception as exc:                          # never stop watching
+                self.status(f"watching: {type(exc).__name__}: {exc}")
 
     def go(self, who, query):
         """Find the place, build its cell if no one has been there yet, and take who there."""
@@ -410,13 +499,16 @@ class Earth:
             try:
                 if kind == "go":
                     self.go(who, arg)
+                elif kind == "grow":
+                    self.grow(who, *arg)
                 elif kind == "where":
                     self.where(who)
                 else:
                     self.server.send(f"execute as {who} run function go:help")
             except Exception as exc:                                   # one bad request never stops the server
                 self.status(f"{who}: {arg}: {type(exc).__name__}: {exc}")
-                say(self.server, who, "Something went wrong; try again.")
+                say(self.server, who, "Something went wrong; try again." if kind != "grow" else
+                    "The map next to you could not be built this time.")
             try:
                 self.release()                                         # also after a place that failed half way
                 if who.startswith("@e[tag=place2mc_"):                 # their job is done: the tag goes
@@ -452,6 +544,7 @@ class Earth:
         self.lobby()
         threading.Thread(target=self.worker, daemon=True).start()
         threading.Thread(target=self.console, daemon=True).start()
+        threading.Thread(target=self.watch, daemon=True).start()
         self.status("ready: join from Minecraft Java and type !go and any place in chat")
         i = 0
         while True:
@@ -462,6 +555,8 @@ class Earth:
                 i += 1
             if line is None:
                 break
+            if time.time() < self.quiet_until and (COORD.search(line) or re.search(r"time is \d+", line)):
+                continue                                       # where everyone is, asked every few seconds
             print(line, flush=True)
             m = CHAT.search(line) or SAID.search(line)
             if m:

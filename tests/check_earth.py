@@ -185,5 +185,46 @@ with tempfile.TemporaryDirectory(prefix="place2mc-earth-") as tmp:
     check(sign_versions == {2975} and tsigns == signs and tblocks == renamed,
           f"and the same blocks, the signs in {len(sign_files)} small files of their own (old format, upgraded on load)")
 
+# ------------------------------------------------------------------ cells follow the grid, so neighbours join up
+import place2mc  # noqa: E402
+
+cx, cz = g.to_mc(43.7384, 7.4246)
+A = g.cell_of(cx, cz)
+o = g.cell_origin(A)
+clat, clon = g.cell_centre(A)
+pts = [{"lat": 43.7384 + d, "lon": 7.4246 - d} for d in np.linspace(-0.004, 0.004, 9)]
+want = [g.to_cell(np.array([p["lat"]]), np.array([p["lon"]]), o) for p in pts]
+shared = {"type": "way", "geometry": [pts[0], pts[1]]}                         # a point two ways share: moved once
+pts[2]["type"] = "node"                                                       # a node is a point itself
+place2mc.grid_warp([pts[2], shared, {"type": "way", "geometry": [pts[1]] + pts[3:]}], clat, clon, 800, o)
+m_lat, m_lon = place2mc.metres_per_degree(clat)
+got = [((p["lon"] - clon) * m_lon + 400, (clat - p["lat"]) * m_lat + 400) for p in pts]
+err = max(max(abs(gx - float(w[0][0])), abs(gz - float(w[1][0]))) for (gx, gz), w in zip(got, want))
+check(err < 1e-6, f"a cell's map points go where the grid has them (to {err:.1e} blocks), each moved once")
+
+
+def ground_of(cell, folder, grid):
+    co = g.cell_origin(cell)
+    la, lo = g.cell_centre(cell)
+    run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), "--osm-file", osm, f"--center={la:.7f},{lo:.7f}",
+                          "--radius", "400", "--flat", "--no-overture", "--structures", str(folder), "--new-world", "c"]
+                         + ([f"--grid-origin={co[0]},{co[1]}"] if grid else []), text=True, capture_output=True)
+    return np.load(Path(folder) / "ground.npy") if run.returncode == 0 else None
+
+
+with tempfile.TemporaryDirectory(prefix="place2mc-cells-") as tmp:
+    agree = {}
+    for grid in (False, True):
+        a, b = ground_of(A, Path(tmp) / f"a{grid}", grid), ground_of((A[0] - 1, A[1]), Path(tmp) / f"b{grid}", grid)
+        if a is None or b is None:
+            agree[grid] = 0.0
+            continue
+        ea, eb = a[:, 0], b[:, -1]                    # the two columns either side of the border
+        feature = (ea != 0) | (eb != 0)               # 0: nothing mapped
+        agree[grid] = float((ea[feature] == eb[feature]).mean()) if feature.any() else 0.0
+    check(agree[True] >= 0.8 and agree[True] > agree[False] + 0.3,
+          f"Monaco's cell and the one west of it meet: {agree[True]:.0%} of the map along their border carries on "
+          f"across it (built without the grid: {agree[False]:.0%})")
+
 print(f"\n{len(fails)} failed" if fails else "\nall Earth checks pass")
 sys.exit(1 if fails else 0)

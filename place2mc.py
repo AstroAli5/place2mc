@@ -554,13 +554,17 @@ def fetch_tile(z, x, y, cache_dir):
     return np.array(Image.open(io.BytesIO(data)).convert("RGB"))
 
 
-def elevation_grid(lat0, lon0, size, cache_dir=None, zoom=TILE_ZOOM, fetch=fetch_tile):
-    """Height in metres of every block column of the size x size square around lat0, lon0."""
+def elevation_grid(lat0, lon0, size, cache_dir=None, zoom=TILE_ZOOM, fetch=fetch_tile, latlon=None):
+    """Height in metres of every block column of the size x size square around lat0, lon0.
+    latlon: the (lat, lon) of every column as [z, x] arrays instead (an Earth cell, which follows the UTM grid)."""
     m_lat, m_lon = metres_per_degree(lat0)
     half = size / 2
     offsets = np.arange(size) + 0.5 - half
-    lats = lat0 - offsets / m_lat                      # one per row (z, north to south)
-    lons = lon0 + offsets / m_lon                      # one per column (x, west to east)
+    if latlon is None:
+        lats = (lat0 - offsets / m_lat)[:, None]       # one per row (z, north to south)
+        lons = (lon0 + offsets / m_lon)[None, :]       # one per column (x, west to east)
+    else:
+        lats, lons = latlon
     n = 2 ** zoom
     gx = (lons + 180) / 360 * n * 256 - 0.5            # global pixel position, measured from pixel centres
     lat_r = np.radians(lats)
@@ -572,13 +576,12 @@ def elevation_grid(lat0, lon0, size, cache_dir=None, zoom=TILE_ZOOM, fetch=fetch
         for tx in range(tx0, tx1 + 1):
             tile = decode_terrarium(fetch(zoom, tx % n, ty, cache_dir))
             mosaic[(ty - ty0) * 256:(ty - ty0 + 1) * 256, (tx - tx0) * 256:(tx - tx0 + 1) * 256] = tile
-    px, py = gx - tx0 * 256, gy - ty0 * 256           # bilinear interpolation between tile pixels
+    px, py = np.broadcast_arrays(gx - tx0 * 256, gy - ty0 * 256)  # bilinear interpolation between tile pixels
     x0 = np.clip(np.floor(px).astype(int), 0, mosaic.shape[1] - 2)
     y0 = np.clip(np.floor(py).astype(int), 0, mosaic.shape[0] - 2)
-    fx = np.clip(px - x0, 0, 1)[None, :]
-    fy = np.clip(py - y0, 0, 1)[:, None]
-    a, b = mosaic[y0][:, x0], mosaic[y0][:, x0 + 1]
-    c, d = mosaic[y0 + 1][:, x0], mosaic[y0 + 1][:, x0 + 1]
+    fx, fy = np.clip(px - x0, 0, 1), np.clip(py - y0, 0, 1)
+    a, b = mosaic[y0, x0], mosaic[y0, x0 + 1]
+    c, d = mosaic[y0 + 1, x0], mosaic[y0 + 1, x0 + 1]
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 
 
@@ -612,15 +615,16 @@ def terrain_layers(elev, ground, blur=2):
     return layers, sea_level, depth
 
 
-def make_terrain(lat, lon, size, ground, cache_dir=None, fetch=fetch_tile, elev=None):
+def make_terrain(lat, lon, size, ground, cache_dir=None, fetch=fetch_tile, elev=None, latlon=None):
     """(layers, sea_level) for hills, or None for flat ground if the elevation data cannot be had.
-    elev: the ground in metres for every block column (from a laser scan), instead of the elevation tiles."""
+    elev: the ground in metres for every block column (from a laser scan), instead of the elevation tiles.
+    latlon: where every column is, for an Earth cell (see elevation_grid)."""
     blur = 2
     if elev is not None:
         blur = 1                                       # 1 m laser-scan ground: only take the edge off single cells
     else:
         try:
-            elev = elevation_grid(lat, lon, size, cache_dir, fetch=fetch)
+            elev = elevation_grid(lat, lon, size, cache_dir, fetch=fetch, latlon=latlon)
         except Exception as exc:
             print(f"Could not get elevation data ({exc}); building on flat ground instead.")
             return None
@@ -929,6 +933,42 @@ def point_in_ring(lat, lon, ring):
 
 def polygon_area(pts):
     return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]))) / 2
+
+
+def earthgrid_module():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))          # earthgrid.py sits next to this file
+    import earthgrid
+    return earthgrid
+
+
+def grid_warp(elements, lat0, lon0, size, origin):
+    """For an Earth cell (north-west corner at Minecraft origin): move every point of the map so that the plain
+    projection about lat0, lon0 used for building (metres_per_degree) puts it where the UTM grid has it in the cell.
+    Then a road leaving one cell carries on in the next. Each point is moved once, even if ways share it."""
+    seen, points = set(), []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("lat"), (int, float)) and isinstance(o.get("lon"), (int, float)) and id(o) not in seen:
+                seen.add(id(o))
+                points.append(o)
+            for v in o.values():
+                if isinstance(v, (dict, list)):
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                if isinstance(v, (dict, list)):
+                    walk(v)
+
+    walk(elements)
+    if not points:
+        return 0
+    x, z = earthgrid_module().to_cell(np.array([p["lat"] for p in points]), np.array([p["lon"] for p in points]), origin)
+    m_lat, m_lon = metres_per_degree(lat0)
+    half = size / 2
+    for p, a, b in zip(points, lat0 - (z - half) / m_lat, lon0 + (x - half) / m_lon):
+        p["lat"], p["lon"] = float(a), float(b)
+    return len(points)
 
 
 def build_map(elements, lat0, lon0, size, climate=None):
@@ -4596,6 +4636,9 @@ def main():
     ap.add_argument("--structures-target", metavar="JSON",
                     help="with --structures: write them as one Minecraft version saves them (earth.py's target.json: "
                          "its DataVersion and block states, from the server's data report), so it need not upgrade them")
+    ap.add_argument("--grid-origin", metavar="X,Z",
+                    help="with --structures: build the Earth cell whose north-west corner is at Minecraft X,Z "
+                         "(earthgrid.py): the map follows the UTM grid, so neighbouring cells join up")
     ap.add_argument("--walk-only", metavar="FOLDER",
                     help="only make the walk-through page (and the preview picture) in FOLDER: no Minecraft world. "
                          "Quicker; the place2mc app uses it for /go to anywhere")
@@ -4689,6 +4732,9 @@ def main():
         print(f"Added tags from {args.tags} to {apply_tag_file(elements, args.tags)} map objects")
     print(f"Centre {lat:.5f}, {lon:.5f}  |  {size} x {size} blocks  |  {len(elements)} map objects")
 
+    grid = tuple(int(v) for v in args.grid_origin.split(",")) if args.grid_origin else None
+    if grid:                                  # an Earth cell: the map's points where the UTM grid has them
+        grid_warp(elements, lat, lon, size, grid)
     ground, bmap, specs, trees, counts = build_map(elements, lat, lon, size, climate=args.climate)
     climate = CLIMATE
     print(f"Climate: {climate['code']} ({climate['kind']}): {climate['biomes'][0]} biome, "
@@ -4708,7 +4754,8 @@ def main():
         print(f"LiDAR: {lidar['points'] or 0:,} laser points, {len(lidar['trees'])} trees, "
               f"{int(np.isfinite(lidar['roof']).sum()):,} roof cells measured, {extra} buildings the map lacks")
     terrain = None if args.flat else make_terrain(lat, lon, size, ground, args.tile_cache,
-                                                  elev=lidar["dtm"] if lidar is not None else None)
+                                                  elev=lidar["dtm"] if lidar is not None else None,
+                                                  latlon=earthgrid_module().cell_latlon(grid, size) if grid else None)
     vol, planted = build_volume(ground, bmap, specs, trees, terrain=terrain, details=build_map.details,
                                 deep_water=args.creating or not args.world,   # an existing world keeps its sea at y=-61
                                 lidar=lidar)
@@ -4739,6 +4786,8 @@ def main():
         parts = [float(v) for v in args.spawn.split(",")]
         m_lat, m_lon = metres_per_degree(lat)
         near = ((parts[1] - lon) * m_lon + size / 2, (lat - parts[0]) * m_lat + size / 2)
+        if grid:
+            near = tuple(float(v[0]) for v in earthgrid_module().to_cell(np.array([parts[0]]), np.array([parts[1]]), grid))
         spawn_yaw = math.radians(parts[2]) if len(parts) > 2 else None
     spawn = choose_spawn(vol, ground, build_volume.surface, near)
     biomes = biome_map(ground)
@@ -4760,6 +4809,7 @@ def main():
         tiles = write_structures(vol, out_dir / "structure", getattr(build_volume, "signs", ()), target=target)
         standable, feet = standable_ground(vol, ground, build_volume.surface)
         np.save(out_dir / "stand.npy", np.where(standable, feet, -1).astype(np.int16))
+        np.save(out_dir / "ground.npy", ground.astype(np.uint8))           # what the ground is, column by column
         meta = {"name": label, "lat": lat, "lon": lon, "size": [int(vol.shape[2]), int(vol.shape[1])],
                 "y_min": Y_MIN, "tile": STRUCTURE_TILE, "tiles": tiles,
                 "spawn": [int(v) for v in spawn], "climate": climate["code"],

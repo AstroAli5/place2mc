@@ -235,6 +235,21 @@ try:
         check(m2 is not None and m2.group(1) is not None and again is None and time.time() - t < 60,
               f"another spot in the same cell is instant, nothing built again ({time.time() - t:.1f} s)")
 
+        # the map grows ahead of whoever comes near an edge: the stand, as an explorer, goes near the west edge
+        west = earthgrid.cell_id((ox // earthgrid.CELL - 1, oz // earthgrid.CELL))
+        at = len(log)
+        ask(f"tp {STAND} {ox + 20} 100 {oz + 400}", r"(?i)teleported")
+        ask(f"tag {STAND} add place2mc_explorer", r"(?i)tag")
+        t = time.time()
+        grown = wait(rf"place2mc: built {west} ", 900, at)
+        took = time.time() - t
+        joined = wait(r"place2mc: joined \S+ and \S+ \((?:east|west)\): (\d+) blocks", 60, at)
+        ask(f"tag {STAND} remove place2mc_explorer", r"(?i)tag")
+        state = json.loads((folder / "earth.json").read_text(encoding="utf-8"))
+        check(grown is not None and joined is not None and state["cells"].get(west, {}).get("grid") is True,
+              f"near the west edge of Monaco's place the map grows by itself: {west} built ({took:.0f} s), "
+              f"joined to it" + (f" ({joined.group(1)} blocks of wall in the sea between them now water)" if joined else ""))
+
     stop()
     ready = start("")
     check(ready is not None, "the server starts again, now with the live map")

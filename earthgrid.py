@@ -68,6 +68,50 @@ def latlon(easting, northing, zone):
     return math.degrees(phi), central_meridian(zone) + math.degrees(lam)
 
 
+def zone_at(x):
+    """The UTM zone of a Minecraft X: zone z covers X from (z-31) to (z-30) million."""
+    return min(60, max(1, int(math.floor(x / ZONE_WIDTH)) + 31))
+
+
+def utm_array(lat, lon, zone):
+    """utm() for numpy arrays of latitudes and longitudes, all in one zone: (easting, signed northing)."""
+    import numpy as np
+    phi, lam = np.radians(lat), np.radians(np.asarray(lon, dtype=float) - central_meridian(zone))
+    t = np.sinh(np.arctanh(np.sin(phi)) - _C * np.arctanh(_C * np.sin(phi)))
+    xi, eta = np.arctan2(t, np.cos(lam)), np.arctanh(np.sin(lam) / np.sqrt(1 + t * t))
+    e = eta + sum(a * np.cos(2 * j * xi) * np.sinh(2 * j * eta) for j, a in enumerate(_ALPHA, 1))
+    n = xi + sum(a * np.sin(2 * j * xi) * np.cosh(2 * j * eta) for j, a in enumerate(_ALPHA, 1))
+    return E0 + K0 * _A * e, K0 * _A * n
+
+
+def latlon_array(easting, northing, zone):
+    """latlon() for numpy arrays: (lat, lon) in degrees."""
+    import numpy as np
+    xi, eta = np.asarray(northing, dtype=float) / (K0 * _A), (np.asarray(easting, dtype=float) - E0) / (K0 * _A)
+    xi2 = xi - sum(b * np.sin(2 * j * xi) * np.cosh(2 * j * eta) for j, b in enumerate(_BETA, 1))
+    eta2 = eta - sum(b * np.cos(2 * j * xi) * np.sinh(2 * j * eta) for j, b in enumerate(_BETA, 1))
+    chi = np.arcsin(np.sin(xi2) / np.cosh(eta2))
+    phi = chi + sum(d * np.sin(2 * j * chi) for j, d in enumerate(_DELTA, 1))
+    lam = np.arctan2(np.sinh(eta2), np.cos(xi2))
+    return np.degrees(phi), central_meridian(zone) + np.degrees(lam)
+
+
+def to_cell(lat, lon, origin):
+    """Where latitudes and longitudes (numpy arrays) are in blocks from a cell's north-west corner (x east, z south),
+    in the cell's own zone even a little outside it, so a cell and its map data line up with the grid."""
+    zone = zone_at(origin[0])
+    e, n = utm_array(lat, lon, zone)
+    return (zone - 30.5) * ZONE_WIDTH + (e - E0) - origin[0], -n - origin[1]
+
+
+def cell_latlon(origin, size=CELL):
+    """(lat, lon) of the middle of every block column of a cell, as [z, x] arrays."""
+    import numpy as np
+    zone = zone_at(origin[0])
+    xs, zs = np.meshgrid(origin[0] + np.arange(size) + 0.5, origin[1] + np.arange(size) + 0.5)
+    return latlon_array(xs - (zone - 30.5) * ZONE_WIDTH + E0, -zs, zone)
+
+
 def to_mc(lat, lon):
     """Minecraft (X, Z) of a latitude and longitude (block centre not rounded). Raises ValueError near the poles."""
     if not LAT_MIN <= lat <= LAT_MAX:
@@ -78,7 +122,7 @@ def to_mc(lat, lon):
 
 def from_mc(x, z):
     """(lat, lon) of a Minecraft X, Z: the inverse of to_mc()."""
-    zone = min(60, max(1, int(math.floor(x / ZONE_WIDTH)) + 31))     # zone z covers X from (z-31) to (z-30) million
+    zone = zone_at(x)
     e = x - (zone - 30.5) * ZONE_WIDTH + E0
     return latlon(e, -z, zone)
 
