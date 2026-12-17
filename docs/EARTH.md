@@ -62,14 +62,22 @@ module can make web requests only in a beta, and it has no files. So the place2m
   @minecraft/server 2.1.0, Minecraft 1.21.100),
 - writes what players ask for to the server's console, where earth.py reads it,
 - every few seconds, writes where everyone is,
-- and fills in the parts that earth.py sends it through the console.
+- and puts in the parts that earth.py sends it through the console.
 
-Each part is a list of boxes of one block each: runs along a row, joined across rows into rectangles, and across
-layers into boxes, none over 32,768 blocks (`place2mc.py --bedrock-jobs`). The blocks are named the way Bedrock
-names them ([bedrock_blocks.json](../bedrock_blocks.json)). earth.py sends a part's text in `/scriptevent` messages
-of at most 1,800 characters, as base64url, because the game reads `[` and `@` in a message as command syntax. A
-ticking area keeps the part's ground loaded. The script fills the boxes, puts water into kelp and seagrass and
-text on the signs, then reads 16 of the part's blocks back before it says the part is in.
+Each part is first written as boxes of one block each (`place2mc.py --bedrock-jobs`), in the names Bedrock gives
+its blocks ([bedrock_blocks.json](../bedrock_blocks.json)). The server runs about one console command a tick, so
+how many messages a part takes decides how long a place takes. earth.py sends each part as small as it can: every
+block's palette index, column by column, compressed with zlib, then base64url (the game reads `[` and `@` in a
+message as command syntax), in `/scriptevent` messages of at most 1,900 characters. Monaco's cell goes in 430
+messages; as the boxes' text it took 5,292, and over four minutes longer.
+
+The script unpacks each part with its own zlib decoder and checks zlib's checksum, so a part changed on the way is
+refused rather than put in wrong. It keeps the part's ground loaded with a ticking area of its own, added when the
+part's first message arrives. It sets the blocks into structures in memory (at most 64 blocks across, as Bedrock
+allows) and has the game put each one in whole, as `/structure load` does; the water in kelp and seagrass goes in
+with them. Then it writes the signs' text and reads 16 of the part's blocks back before it says the part is in. If
+the game cannot make structures, the script fills each column's runs of one block instead. The work runs in slices
+of 25 ms a tick, so the game keeps ticking while a place goes in. Monaco takes 50 s, about as long as on Java.
 
 ## The map grows ahead of you
 
@@ -107,8 +115,9 @@ Bedrock Dedicated Server.
     the ground;
   - a cell out at sea.
 - [tests/check_bedrock_earth.py](../tests/check_bedrock_earth.py) checks the Bedrock parts against the Java files,
-  block for block. It also runs the pack's script in Node against a stand-in of Bedrock's scripting module, so the
-  script is checked before it reaches the game.
+  block for block, and that the compressed messages hold every block of a part and nothing else. It also runs the
+  pack's script in Node against a stand-in of Bedrock's scripting module, fed the very commands earth.py sends:
+  parts go in exactly both ways (structures and fill), and a part changed on the way is refused.
 
 The servers run with the Minecraft EULA (and for Bedrock, Microsoft's Privacy Policy) accepted by the owner of
 this repository, for testing only.

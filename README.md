@@ -114,9 +114,10 @@ to 1.21.3) do not get it.
 ## place2mc Earth: any place, built while you play
 
 A Minecraft server where the whole Earth is one world. Ask for any place and it is built where it really is, at one
-block a metre, while everyone keeps playing. A square 800 by 800 blocks takes about a minute on Java and 6 to 12
-minutes on Bedrock (its server fills a place in box by box), and going back is instant. Walk or fly towards the edge of a place and the next one is built ahead of you, joined on so that streets,
-coasts and the sea carry on across. It works with Mojang's own servers, for Minecraft Java and for Bedrock.
+block a metre, while everyone keeps playing. A square 800 by 800 blocks takes one to two minutes, on Java and on
+Bedrock alike, and going back is instant. Walk or fly towards the edge of a place and the next one is built ahead of
+you, joined on so that streets, coasts and the sea carry on across. It works with Mojang's own servers, for
+Minecraft Java and for Bedrock.
 
 <p align="center"><img src="docs/earth-cells.png" width="760" alt="Six squares of Monaco, each built on its own, side by side: streets, the coast and the harbour carry on across the borders"></p>
 <p align="center"><sub>Six places around Monaco, each built on its own the way place2mc Earth builds them: the streets,
@@ -544,8 +545,9 @@ is instant, that the place east of Monaco is built by itself once a stand goes n
 of wall in the sea between the two turns to water, and that Monaco is still there after a restart; then a place by
 name from the live map. On Bedrock, `tests/bedrock_game.py` does the same with Bedrock Dedicated Server and the
 place2mc Earth pack (`/place2mc:go` and the parts' own checks, read back in the game), and
-`tests/check_bedrock_earth.py` runs the pack's script in Node against a stand-in for the game: the parts it puts in
-match the Java files block for block, and a sign in Arabic with emoji and quotes comes out exactly.
+`tests/check_bedrock_earth.py` runs the pack's script in Node against a stand-in for the game, fed the very commands
+earth.py sends: the parts it puts in match the Java files block for block, a part changed on the way is refused, and
+a sign in Arabic with emoji and quotes comes out exactly.
 `tests/check_earth.py` compares the grid with PROJ, the structure files with the same place written as a world, block
 for block, and Monaco's place with its neighbours along their borders: the map, the ground on made-up hills, and the
 seabed (along Monaco's east edge every sea row steps at most one block); and a place out at sea. The servers run with
@@ -562,7 +564,7 @@ with a real mouse.
 
 | Version | |
 |---|---|
-| **2.8** | place2mc Earth on Bedrock: Mojang's Bedrock Dedicated Server with the place2mc Earth pack, whose script takes `/place2mc:go`, `/place2mc:where` and `/place2mc:help` and builds each place part by part, checking each one; the map grows and joins as on Java (`earth.py setup FOLDER --edition bedrock`). Each place is built with a margin all round that is cut off, so the seabed, rivers and banks carry on across borders too (along Monaco's east edge every sea row steps at most a block, against 80 % stepping more before). |
+| **2.8** | place2mc Earth on Bedrock: Mojang's Bedrock Dedicated Server with the place2mc Earth pack, whose script takes `/place2mc:go`, `/place2mc:where` and `/place2mc:help` and builds each place part by part, checking each one; the map grows and joins as on Java (`earth.py setup FOLDER --edition bedrock`). A place goes in about as fast as on Java (Monaco in 50 s): each part travels compressed (430 console messages for Monaco instead of 5,292, at about one a tick) and goes into the world whole, through structures in memory. Each place is built with a margin all round that is cut off, so the seabed, rivers and banks carry on across borders too (along Monaco's east edge every sea row steps at most a block, against 80 % stepping more before). |
 | **2.7** | place2mc Earth's heights carry on from one place to the next (no more dip at every border): the same elevation for each spot whichever place asks, measured from a gently varying base all places share; the sea at one height everywhere; open sea where the map has nothing but the seabed is deep; deep ground no one sees left out. |
 | **2.6** | place2mc Earth's map grows ahead of you: near the edge of a built place, the next one is built by itself. Each place is built on the UTM grid, so neighbours line up (along a border in Monaco, 87 % of the map carries on across it, against 19 % before) and their seas join. Sand, gravel and concrete powder with nothing under them (a gravel bridge deck) become look-alikes that stay, as the game made them fall once it put a place in. |
 | **2.5** | place2mc Earth, like WorldCraft: a Minecraft server where `!go` and any place builds it where it really is on Earth while everyone plays (UTM at one block a metre, 800 by 800 block cells, the game's `/place template`), `!go` to a place already built is instant, `!where` gives your latitude and longitude; places are written the way the server's version saves them (read from its own block list) and the game forgets each one's files once it is in, so even a dense city like Cairo goes in without stopping the server; `--memory`; checked in Mojang's server for 1.21.4 and the newest release. |
