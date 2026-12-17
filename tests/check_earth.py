@@ -226,6 +226,20 @@ with tempfile.TemporaryDirectory(prefix="place2mc-cells-") as tmp:
           f"Monaco's cell and the one west of it meet: {agree[True]:.0%} of the map along their border carries on "
           f"across it (built without the grid: {agree[False]:.0%})")
 
+    # the sea along Monaco's east edge: its depth is worked out from the shores, which each cell sees past its edge
+    east = ground_of((A[0] + 1, A[1]), Path(tmp) / "e", True)
+    if east is None:
+        check(False, "the cell east of Monaco's builds")
+    else:
+        ga, ge = np.load(Path(tmp) / "aTrue" / "ground.npy"), east
+        ta, te = np.load(Path(tmp) / "aTrue" / "top.npy"), np.load(Path(tmp) / "e" / "top.npy")
+        sea = (ga[:, -1] == place2mc.S_SEA) & (ge[:, 0] == place2mc.S_SEA)
+        step = np.abs(ta[:, -1].astype(int) - te[:, 0].astype(int))[sea]
+        inside = np.abs(ta[:, -1].astype(int) - ta[:, -2].astype(int))[sea]
+        check(sea.sum() > 50 and (step <= 1).mean() >= 0.95,
+              f"the seabed carries on across Monaco's east edge: {(step <= 1).mean() if sea.any() else 0:.0%} of "
+              f"{sea.sum()} sea rows step 1 block or less (one column further in: {(inside <= 1).mean() if sea.any() else 0:.0%})")
+
 # ------------------------------------------------------------------ heights carry on from cell to cell; open sea
 from PIL import Image  # noqa: E402
 

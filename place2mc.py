@@ -661,6 +661,25 @@ EARTH_LIFT = 12               # every Earth cell is lifted this much (room for t
 EARTH_KEEP = 6                # solid ground kept under the lowest top around a column; deeper is left out
 
 
+EARTH_PAD = 96                # blocks built beyond each edge of an Earth cell and cut off (96: as far as the sea's
+                              # depth looks for the shore)
+
+
+def wall_water(vol):
+    """Barriers where water (or kelp or seagrass, which hold water) reaches the outer columns, so it cannot pour out
+    into the void beside the cell. earth.py turns them back into water once the cell next door is built."""
+    wet = (WATER, KELP, KELP_PLANT, SEAGRASS, *TALL_SEAGRASS)
+    edge = np.zeros(vol.shape[1:], dtype=bool)
+    edge[[0, -1], :] = True
+    edge[:, [0, -1]] = True
+    count = 0
+    for y in range(vol.shape[0]):
+        m = edge & np.isin(vol[y], wet)
+        vol[y][m] = BARRIER
+        count += int(m.sum())
+    return count
+
+
 def hollow(vol, top, keep=EARTH_KEEP):
     """Earth cells: stone and dirt more than `keep` blocks under the lowest ground top of a column and its neighbours
     are left out (but the bedrock floor), since no one sees them and they would be millions of blocks to place.
@@ -674,32 +693,35 @@ def hollow(vol, top, keep=EARTH_KEEP):
     return count
 
 
-def earth_base(origin, size, cache_dir=None, fetch=fetch_tile):
-    """The height in metres an Earth cell's ground is measured from, for every column: at each point of a lattice
-    every BASE_STEP blocks (the same points for all cells), the lowest tenth of the ground within BASE_REACH of it
-    (the sea counts as 0, so a coast's base is sea level), and straight lines in between. A cell lies inside one
-    square of the lattice, so it needs that square's four corners, and two cells next to each other agree on the
-    base along their edge. Hills are kept to the metre above it; a city high up stays within the world's height."""
+def earth_base(origin, size, cache_dir=None, fetch=fetch_tile, zone=None):
+    """The height in metres an Earth cell's ground is measured from, for every column of the square from origin: at
+    each point of a lattice every BASE_STEP blocks (the same points for all cells), the lowest tenth of the ground
+    within BASE_REACH of it (the sea counts as 0, so a coast's base is sea level), and straight lines in between.
+    Two cells next to each other agree on it along their edge. Hills are kept to the metre above it; a city high up
+    stays within the world's height. zone: the cell's UTM zone (its square may reach a little past the cell)."""
     eg = earthgrid_module()
     ox, oz = origin
-    zone = eg.zone_at(ox)
-    x0, z0 = math.floor(ox / BASE_STEP) * BASE_STEP, math.floor(oz / BASE_STEP) * BASE_STEP
+    zone = zone or eg.zone_at(ox)
+    i0, i1 = math.floor(ox / BASE_STEP), math.floor((ox + size) / BASE_STEP) + 1
+    j0, j1 = math.floor(oz / BASE_STEP), math.floor((oz + size) / BASE_STEP) + 1
     reach = np.arange(-BASE_REACH, BASE_REACH + 1, 100)
-    corner = {}
-    for cx in (x0, x0 + BASE_STEP):
-        for cz in (z0, z0 + BASE_STEP):
-            gx, gz = np.meshgrid(cx + reach, cz + reach)
+    nodes = np.zeros((j1 - j0 + 1, i1 - i0 + 1))
+    for j in range(j0, j1 + 1):
+        for i in range(i0, i1 + 1):
+            gx, gz = np.meshgrid(i * BASE_STEP + reach, j * BASE_STEP + reach)
             la, lo = eg.latlon_array(gx - (zone - 30.5) * eg.ZONE_WIDTH + eg.E0, -gz, zone)
             heights = sample_elevation(la, lo, cache_dir, BASE_ZOOM, fetch)
-            corner[cx, cz] = max(0.0, float(np.percentile(np.maximum(heights, 0), 10)))
-    fx = ((ox + np.arange(size) + 0.5 - x0) / BASE_STEP)[None, :]
-    fz = ((oz + np.arange(size) + 0.5 - z0) / BASE_STEP)[:, None]
-    nw, ne = corner[x0, z0], corner[x0 + BASE_STEP, z0]
-    sw, se = corner[x0, z0 + BASE_STEP], corner[x0 + BASE_STEP, z0 + BASE_STEP]
-    return (nw * (1 - fx) + ne * fx) * (1 - fz) + (sw * (1 - fx) + se * fx) * fz
+            nodes[j - j0, i - i0] = max(0.0, float(np.percentile(np.maximum(heights, 0), 10)))
+    fx = (ox + np.arange(size) + 0.5) / BASE_STEP - i0
+    fz = (oz + np.arange(size) + 0.5) / BASE_STEP - j0
+    i = np.clip(np.floor(fx).astype(int), 0, nodes.shape[1] - 2)[None, :]
+    j = np.clip(np.floor(fz).astype(int), 0, nodes.shape[0] - 2)[:, None]
+    tx, tz = fx[None, :] - i, fz[:, None] - j
+    return ((nodes[j, i] * (1 - tx) + nodes[j, i + 1] * tx) * (1 - tz)
+            + (nodes[j + 1, i] * (1 - tx) + nodes[j + 1, i + 1] * tx) * tz)
 
 
-def make_terrain_earth(origin, size, ground, cache_dir=None, fetch=fetch_tile):
+def make_terrain_earth(origin, size, ground, cache_dir=None, fetch=fetch_tile, zone=None):
     """(layers, sea_level, depth) for an Earth cell (north-west corner at Minecraft origin), made to meet the cells
     next to it: each column's height comes from the same tiles at the same place whichever cell asks, smoothed over
     a margin beyond the cell, and is measured from earth_base. The sea's surface is y=-61 in every cell, and there
@@ -707,9 +729,9 @@ def make_terrain_earth(origin, size, ground, cache_dir=None, fetch=fetch_tile):
     eg = earthgrid_module()
     m = EARTH_MARGIN
     try:
-        la, lo = eg.cell_latlon((origin[0] - m, origin[1] - m), size + 2 * m)
+        la, lo = eg.cell_latlon((origin[0] - m, origin[1] - m), size + 2 * m, zone)
         elev = sample_elevation(la, lo, cache_dir, fetch=fetch)
-        base = earth_base(origin, size, cache_dir, fetch)
+        base = earth_base(origin, size, cache_dir, fetch, zone)
     except Exception as exc:
         print(f"Could not get elevation data ({exc}); building on flat ground instead.")
         return None
@@ -1023,13 +1045,13 @@ def earthgrid_module():
     return earthgrid
 
 
-def open_sea(ground, lat, lon, size, grid=None, cache_dir=None, fetch=fetch_tile):
+def open_sea(ground, lat, lon, size, grid=None, cache_dir=None, fetch=fetch_tile, zone=None):
     """Out at sea the map has no coast to tell sea from land, and no streets or buildings. There, if the elevation
     tiles put most of the area more than 5 m below sea level, it is sea: what is left of the ground becomes sea.
     (Land below sea level, like a polder, has streets and fields on the map, so it is not taken for sea.)"""
     try:
         if grid:
-            la, lo = earthgrid_module().cell_latlon(grid, size)
+            la, lo = earthgrid_module().cell_latlon(grid, size, zone)
             heights = sample_elevation(la, lo, cache_dir, fetch=fetch)
         else:
             heights = elevation_grid(lat, lon, size, cache_dir, fetch=fetch)
@@ -1043,7 +1065,7 @@ def open_sea(ground, lat, lon, size, grid=None, cache_dir=None, fetch=fetch_tile
     return True
 
 
-def grid_warp(elements, lat0, lon0, size, origin):
+def grid_warp(elements, lat0, lon0, size, origin, zone=None):
     """For an Earth cell (north-west corner at Minecraft origin): move every point of the map so that the plain
     projection about lat0, lon0 used for building (metres_per_degree) puts it where the UTM grid has it in the cell.
     Then a road leaving one cell carries on in the next. Each point is moved once, even if ways share it."""
@@ -1065,7 +1087,7 @@ def grid_warp(elements, lat0, lon0, size, origin):
     walk(elements)
     if not points:
         return 0
-    x, z = earthgrid_module().to_cell(np.array([p["lat"] for p in points]), np.array([p["lon"] for p in points]), origin)
+    x, z = earthgrid_module().to_cell(np.array([p["lat"] for p in points]), np.array([p["lon"] for p in points]), origin, zone)
     m_lat, m_lon = metres_per_degree(lat0)
     half = size / 2
     for p, a, b in zip(points, lat0 - (z - half) / m_lat, lon0 + (x - half) / m_lon):
@@ -4838,6 +4860,13 @@ def main():
     if not 20 <= radius <= MAX_RADIUS:
         sys.exit(f"--radius must be between 20 and {MAX_RADIUS} metres in this version.")
     size = -(-2 * radius // 32) * 32     # side of the square in blocks, rounded up to whole regions of chunks
+    grid = tuple(int(v) for v in args.grid_origin.split(",")) if args.grid_origin else None
+    pad, area, zone = 0, None, None
+    if grid:                             # an Earth cell: built with a margin all round, cut off at the end, so that
+        pad = EARTH_PAD                  # whatever depends on what is nearby (the sea's depth, rivers, banks) comes
+        size += 2 * pad                  # out the same on both sides of an edge
+        area = (grid[0] - pad, grid[1] - pad)
+        zone = earthgrid_module().zone_at(grid[0])
 
     downloaded = elements is None
     if elements is None:
@@ -4867,9 +4896,8 @@ def main():
         print(f"Added tags from {args.tags} to {apply_tag_file(elements, args.tags)} map objects")
     print(f"Centre {lat:.5f}, {lon:.5f}  |  {size} x {size} blocks  |  {len(elements)} map objects")
 
-    grid = tuple(int(v) for v in args.grid_origin.split(",")) if args.grid_origin else None
     if grid:                                  # an Earth cell: the map's points where the UTM grid has them
-        grid_warp(elements, lat, lon, size, grid)
+        grid_warp(elements, lat, lon, size, area, zone)
     ground, bmap, specs, trees, counts = build_map(elements, lat, lon, size, climate=args.climate)
     climate = CLIMATE
     print(f"Climate: {climate['code']} ({climate['kind']}): {climate['biomes'][0]} biome, "
@@ -4889,11 +4917,11 @@ def main():
         print(f"LiDAR: {lidar['points'] or 0:,} laser points, {len(lidar['trees'])} trees, "
               f"{int(np.isfinite(lidar['roof']).sum()):,} roof cells measured, {extra} buildings the map lacks")
     if not args.flat and not counts["coastlines"] and counts["buildings"] + counts["roads"] == 0 and lidar is None:
-        open_sea(ground, lat, lon, size, grid, args.tile_cache)
+        open_sea(ground, lat, lon, size, area, args.tile_cache, zone=zone)
     if args.flat:
         terrain = None
     elif grid:                                # an Earth cell: heights that carry on into the cells next to it
-        terrain = make_terrain_earth(grid, size, ground, args.tile_cache)
+        terrain = make_terrain_earth(area, size, ground, args.tile_cache, zone=zone)
     else:
         terrain = make_terrain(lat, lon, size, ground, args.tile_cache, elev=lidar["dtm"] if lidar is not None else None)
     vol, planted = build_volume(ground, bmap, specs, trees, terrain=terrain, details=build_map.details,
@@ -4927,7 +4955,7 @@ def main():
         m_lat, m_lon = metres_per_degree(lat)
         near = ((parts[1] - lon) * m_lon + size / 2, (lat - parts[0]) * m_lat + size / 2)
         if grid:
-            near = tuple(float(v[0]) for v in earthgrid_module().to_cell(np.array([parts[0]]), np.array([parts[1]]), grid))
+            near = tuple(float(v[0]) for v in earthgrid_module().to_cell(np.array([parts[0]]), np.array([parts[1]]), area, zone))
         spawn_yaw = math.radians(parts[2]) if len(parts) > 2 else None
     spawn = choose_spawn(vol, ground, build_volume.surface, near)
     biomes = biome_map(ground)
@@ -4946,13 +4974,23 @@ def main():
     go_game = gopack.places(go, ground.shape[0], Y_MIN, gopack.aliases_from(elements))
     if args.structures:                       # place2mc Earth: the area as structure files, and what earth.py needs
         target = json.loads(Path(args.structures_target).read_text(encoding="utf-8")) if args.structures_target else None
+        signs, surface, top = getattr(build_volume, "signs", ()), build_volume.surface, build_volume.ground_top
+        if pad:                               # the margin goes: what is left is the cell itself
+            keep = slice(pad, size - pad)
+            vol, ground, surface, top = vol[:, keep, keep], ground[keep, keep], surface[keep, keep], top[keep, keep]
+            inside = lambda x, z: pad <= x < size - pad and pad <= z < size - pad
+            signs = [(y, z - pad, x - pad, *rest) for y, z, x, *rest in signs if inside(x, z)]
+            go = [(n, k, x - pad, y, z - pad, b) for n, k, x, y, z, b in go if inside(x, z)]
+            print(f"Walled in {wall_water(vol):,} blocks of water at the cell's edges")
+            spawn = choose_spawn(vol, ground, surface, (near[0] - pad, near[1] - pad) if near is not None else None)
         if grid:
-            print(f"Left out {hollow(vol, build_volume.ground_top):,} blocks of deep ground no one sees")
-        tiles = write_structures(vol, out_dir / "structure", getattr(build_volume, "signs", ()), target=target)
-        standable, feet = standable_ground(vol, ground, build_volume.surface)
+            print(f"Left out {hollow(vol, top):,} blocks of deep ground no one sees")
+        tiles = write_structures(vol, out_dir / "structure", signs, target=target)
+        standable, feet = standable_ground(vol, ground, surface)
         np.save(out_dir / "stand.npy", np.where(standable, feet, -1).astype(np.int16))
         np.save(out_dir / "ground.npy", ground.astype(np.uint8))           # what the ground is, column by column
-        np.save(out_dir / "surface.npy", build_volume.surface.astype(np.int16))   # the layer of its top, likewise
+        np.save(out_dir / "surface.npy", surface.astype(np.int16))         # the layer of its top, likewise
+        np.save(out_dir / "top.npy", top.astype(np.int16))                 # the ground's top (or the sea bed)
         meta = {"name": label, "lat": lat, "lon": lon, "size": [int(vol.shape[2]), int(vol.shape[1])],
                 "y_min": Y_MIN, "tile": STRUCTURE_TILE, "tiles": tiles,
                 "spawn": [int(v) for v in spawn], "climate": climate["code"], "sea_y": Y_MIN + int(build_volume.sea_level),

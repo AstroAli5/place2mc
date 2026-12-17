@@ -96,18 +96,19 @@ def latlon_array(easting, northing, zone):
     return np.degrees(phi), central_meridian(zone) + np.degrees(lam)
 
 
-def to_cell(lat, lon, origin):
+def to_cell(lat, lon, origin, zone=None):
     """Where latitudes and longitudes (numpy arrays) are in blocks from a cell's north-west corner (x east, z south),
-    in the cell's own zone even a little outside it, so a cell and its map data line up with the grid."""
-    zone = zone_at(origin[0])
+    in the cell's own zone even a little outside it, so a cell and its map data line up with the grid. zone: that of
+    the cell, when origin is a little outside it (a margin round the cell)."""
+    zone = zone or zone_at(origin[0])
     e, n = utm_array(lat, lon, zone)
     return (zone - 30.5) * ZONE_WIDTH + (e - E0) - origin[0], -n - origin[1]
 
 
-def cell_latlon(origin, size=CELL):
-    """(lat, lon) of the middle of every block column of a cell, as [z, x] arrays."""
+def cell_latlon(origin, size=CELL, zone=None):
+    """(lat, lon) of the middle of every block column of a cell (or any square from origin), as [z, x] arrays."""
     import numpy as np
-    zone = zone_at(origin[0])
+    zone = zone or zone_at(origin[0])
     xs, zs = np.meshgrid(origin[0] + np.arange(size) + 0.5, origin[1] + np.arange(size) + 0.5)
     return latlon_array(xs - (zone - 30.5) * ZONE_WIDTH + E0, -zs, zone)
 
