@@ -271,7 +271,8 @@ system.beforeEvents.startup.subscribe((init) => {
       ],
     },
     (origin, lat, lon) => {
-      const q = `${lat}, ${lon}`;
+      // the game hands over 32-bit floats (43.7384 comes as 43.738399505615234): 5 decimals are about a metre
+      const q = `${Number(lat.toFixed(5))}, ${Number(lon.toFixed(5))}`;
       say("ask", { kind: "go", who: who(origin.sourceEntity), q });
       return { status: CustomCommandStatus.Success, message: `Looking for ${q}...` };
     }
