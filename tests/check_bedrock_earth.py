@@ -9,6 +9,7 @@ takes (at most 1800 bytes, never next to a space) that join back into it.
 
     python tests/check_bedrock_earth.py OSM_FILE        (Node 18 or newer for the script)"""
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -111,30 +112,35 @@ with tempfile.TemporaryDirectory(prefix="place2mc-bedrock-") as tmp:
         names += [t for t in meta["tiles"] if jobs[t["name"]]["signs"]][:2]                # with signs
         names += [t for t in meta["tiles"] if any(p[2] for p in jobs[t["name"]]["palette"])][:2]   # with kelp
         files = [str(tmp / "b" / "bedrock" / f"{t['name']}.json") for t in names]
-        run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
-                              str(HERE / "bedrock_earth" / "scripts" / "main.js"), str(tmp / "placed.txt"), *files],
-                             text=True, capture_output=True)
-        said = run.stdout.splitlines()
-        placed = {}
-        if run.returncode == 0:
-            for line in (tmp / "placed.txt").read_text(encoding="utf-8").splitlines():
-                key, rest = line.split(" ", 1)
-                x, y, z = (int(v) for v in key.split(","))
-                placed[(x, y, z)] = rest
-        bad = n = signs = wet = 0
-        for i, tl in enumerate(names):
-            want = java_blocks(tmp / "j" / "structure" / f"{tl['name']}.nbt")
-            got = {(x - i * 1000, y + 64, z): v for (x, y, z), v in placed.items() if i * 1000 <= x < i * 1000 + 80}
-            n += len(want)
-            signs += sum("sign:" in v for v in want.values())
-            wet += sum(v.endswith("wet") for v in want.values())
-            bad += sum(1 for p, v in want.items() if got.get(p) != v) + sum(1 for p in got if p not in want)
-        reports = [json.loads(l.split("placed ", 1)[1]) for l in said if "place2mc placed" in l]
-        check(run.returncode == 0 and bad == 0 and n > 100_000 and signs > 0 and wet > 0,
-              f"the pack's script fills {len(names)} parts in exactly: {n:,} blocks ({wet} holding water, {signs} "
-              f"signs with their text), {bad} wrong" + ("" if run.returncode == 0 else ": " + run.stderr[-400:]))
-        check(len(reports) == len(names) and all(r["ok"] == r["of"] > 0 and not r["unknown"] for r in reports),
-              f"and checks each one itself: {[(r['ok'], r['of']) for r in reports]}")
+        # both ways the script has: structures in memory put into the world whole, and box by box with fill
+        for way, env in (("structures", {}), ("fill", {"PLACE2MC_NO_STRUCTURES": "1"})):
+            run = subprocess.run([node, str(HERE / "tests" / "bedrock_mock" / "run_parts.mjs"),
+                                  str(HERE / "bedrock_earth" / "scripts" / "main.js"), str(tmp / "placed.txt"), *files],
+                                 text=True, capture_output=True, env={**os.environ, **env})
+            said = run.stdout.splitlines()
+            placed = {}
+            if run.returncode == 0:
+                for line in (tmp / "placed.txt").read_text(encoding="utf-8").splitlines():
+                    key, rest = line.split(" ", 1)
+                    x, y, z = (int(v) for v in key.split(","))
+                    placed[(x, y, z)] = rest
+            bad = n = signs = wet = 0
+            for i, tl in enumerate(names):
+                want = java_blocks(tmp / "j" / "structure" / f"{tl['name']}.nbt")
+                got = {(x - i * 1000, y + 64, z): v for (x, y, z), v in placed.items() if i * 1000 <= x < i * 1000 + 80}
+                n += len(want)
+                signs += sum("sign:" in v for v in want.values())
+                wet += sum(v.endswith("wet") for v in want.values())
+                bad += sum(1 for p, v in want.items() if got.get(p) != v) + sum(1 for p in got if p not in want)
+            reports = [json.loads(l.split("placed ", 1)[1]) for l in said if "place2mc placed" in l]
+            how = sorted({r.get("how") for r in reports})
+            check(run.returncode == 0 and bad == 0 and n > 100_000 and signs > 0 and wet > 0 and how == [way],
+                  f"the pack's script puts {len(names)} parts in exactly, "
+                  f"{'box by box (fill)' if way == 'fill' else 'through structures in memory'}: "
+                  f"{n:,} blocks ({wet} holding water, {signs} signs with their text), {bad} wrong"
+                  + ("" if how == [way] else f", done by {how}") + ("" if run.returncode == 0 else ": " + run.stderr[-400:]))
+            check(len(reports) == len(names) and all(r["ok"] == r["of"] > 0 and not r["unknown"] for r in reports),
+                  f"and checks each one itself: {[(r['ok'], r['of']) for r in reports]}")
         check(any('place2mc pong {"n":"7"}' in l for l in said)
               and any('place2mc ask {"kind":"go","who":"c","q":"Eiffel Tower"}' in l for l in said)
               and "place2mc:go place2mc:where place2mc:help" in run.stdout,

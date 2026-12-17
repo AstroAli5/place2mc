@@ -135,9 +135,9 @@ function loaded(dim, x0, z0, w, d, y) {
   return dim.getBlock({ x: x0 + w - 1, y, z: z0 + d - 1 }) !== undefined;
 }
 
-function* fill(dim, part, report) {
-  const [x0, y0, z0] = part.origin;
-  const palette = part.data.palette.map(([name, states]) => {
+// A part's blocks: its palette as the game's block permutations (undefined for a block the game does not know)
+function permutations(part, report) {
+  return part.data.palette.map(([name, states]) => {
     try {
       return BlockPermutation.resolve(name, states);
     } catch (e) {
@@ -149,11 +149,114 @@ function* fill(dim, part, report) {
       }
     }
   });
-  const wet = part.data.palette.map((p) => p[2] === 1);
+}
+
+// The boxes of a part, one after the other: [x, y, z, dx, dy, dz, palette index] (7 numbers of 2 digits each)
+function* boxes(part) {
   const text = part.data.boxes;
   for (let i = 0; i + 14 <= text.length; i += 14) {
     const v = [];
     for (let k = 0; k < 7; k++) v.push(DIGIT[text[i + 2 * k]] * 64 + DIGIT[text[i + 2 * k + 1]]);
+    yield v;
+  }
+}
+
+// The work runs as a job (system.runJob), which the game gives a slice of each tick, and goes on until it yields.
+// Yielding only every SLICE milliseconds keeps the game ticking, and lets a part go in many times faster than
+// yielding after every box.
+const SLICE = 20;
+let since = Date.now();
+function due() {
+  return Date.now() - since >= SLICE;
+}
+function* breathe() {
+  yield;
+  since = Date.now();
+}
+
+// Bedrock keeps structures at most 64 blocks across (as /structure does)
+const SIDE = 64;
+
+// The quick way: the part's blocks go into structures in memory, which the game then puts into the world whole,
+// like /structure load. Water in kelp and seagrass goes in with them.
+function* build(dim, part, report) {
+  const [x0, y0, z0] = part.origin;
+  const [w, h, d] = part.data.size;
+  const palette = permutations(part, report);
+  const wet = part.data.palette.map((p) => p[2] === 1);
+  const nx = Math.ceil(w / SIDE),
+    nz = Math.ceil(d / SIDE);
+  const sw = Math.ceil(w / nx),
+    sd = Math.ceil(d / nz);
+  const manager = world.structureManager;
+  const pieces = [];
+  const name = part.id.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  try {
+    for (let j = 0; j < nz; j++)
+      for (let i = 0; i < nx; i++) {
+        const id = `place2mc:${name}_${i}_${j}`;
+        try {
+          manager.delete(id); // one left over from a part that failed half way
+        } catch (e) {}
+        const size = { x: Math.min(sw, w - i * sw), y: h, z: Math.min(sd, d - j * sd) };
+        pieces.push({ x: i * sw, z: j * sd, structure: manager.createEmpty(id, size) });
+      }
+  } catch (e) {
+    for (const piece of pieces) {
+      try {
+        manager.delete(piece.structure);
+      } catch (e2) {}
+    }
+    report.how = `fill (no structures: ${e})`;
+    yield* fill(dim, part, report);
+    return;
+  }
+  try {
+    for (const v of boxes(part)) {
+      const perm = palette[v[6]];
+      if (perm === undefined) continue;
+      const water = wet[v[6]];
+      for (let y = v[1]; y <= v[1] + v[4]; y++)
+        for (let z = v[2]; z <= v[2] + v[5]; z++) {
+          const row = nx * Math.floor(z / sd);
+          for (let x = v[0]; x <= v[0] + v[3]; x++) {
+            const piece = pieces[row + Math.floor(x / sw)];
+            const at = { x: x - piece.x, y, z: z - piece.z };
+            if (!water) piece.structure.setBlockPermutation(at, perm);
+            else {
+              try {
+                piece.structure.setBlockPermutation(at, perm, true);
+              } catch (e) {
+                piece.structure.setBlockPermutation(at, perm);
+              }
+            }
+          }
+        }
+      report.boxes++;
+      if (due()) yield* breathe();
+    }
+    for (const piece of pieces) {
+      world.structureManager.place(piece.structure, dim, { x: x0 + piece.x, y: y0, z: z0 + piece.z }, {
+        includeEntities: false,
+      });
+      if (due()) yield* breathe();
+    }
+  } finally {
+    for (const piece of pieces) {
+      try {
+        manager.delete(piece.structure);
+      } catch (e) {}
+    }
+  }
+  yield* finish(dim, part, report);
+}
+
+// The other way, if structures cannot be made: each box filled in the world (dimension.fillBlocks)
+function* fill(dim, part, report) {
+  const [x0, y0, z0] = part.origin;
+  const palette = permutations(part, report);
+  const wet = part.data.palette.map((p) => p[2] === 1);
+  for (const v of boxes(part)) {
     const perm = palette[v[6]];
     if (perm === undefined) continue;
     const from = { x: x0 + v[0], y: y0 + v[1], z: z0 + v[2] };
@@ -168,8 +271,14 @@ function* fill(dim, part, report) {
             if (b) b.setWaterlogged(true);
           }
     }
-    yield;
+    if (due()) yield* breathe();
   }
+  yield* finish(dim, part, report);
+}
+
+// Then the signs' text, and 16 of the part's blocks read back
+function* finish(dim, part, report) {
+  const [x0, y0, z0] = part.origin;
   for (const [x, y, z, lines] of part.data.signs) {
     const b = dim.getBlock({ x: x0 + x, y: y0 + y, z: z0 + z });
     const sign = b && b.getComponent("minecraft:sign");
@@ -177,7 +286,7 @@ function* fill(dim, part, report) {
       sign.setText(lines);
       report.signs++;
     }
-    yield;
+    if (due()) yield* breathe();
   }
   for (const [x, y, z, p] of part.data.checks) {
     const b = dim.getBlock({ x: x0 + x, y: y0 + y, z: z0 + z });
@@ -207,7 +316,8 @@ function start(part) {
     // load: the ticks spent waiting for the ground to load; fill: the ticks the filling took
     const report = { id: part.id, boxes: 0, signs: 0, ok: 0, of: 0, unknown: [], load: waited - 1, fill: 0 };
     const began = system.currentTick;
-    const steps = fill(dim, part, report);
+    report.how = world.structureManager ? "structures" : "fill";
+    const steps = report.how === "structures" ? build(dim, part, report) : fill(dim, part, report);
     system.runJob(
       (function* () {
         try {

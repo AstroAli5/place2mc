@@ -11,6 +11,7 @@ const mock = pathToFileURL(join(here, "minecraft-server.mjs")).href;
 const copy = join(here, "_script.mjs");                          // the script, importing the stand-in instead
 writeFileSync(copy, readFileSync(script, "utf-8").replace('from "@minecraft/server"', `from "${mock}"`));
 const mc = await import(mock);
+if (process.env.PLACE2MC_NO_STRUCTURES) delete mc.world.structureManager;     // the game without structures in memory
 const said = [];
 console.log = (...a) => said.push(a.join(" "));
 await import(pathToFileURL(copy).href);

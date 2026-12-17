@@ -126,7 +126,7 @@ class BedrockEarth(earth.Earth):
         parts are in the game at once, each with a ticking area of its own, so the next part's ground loads and its
         text arrives while one is being filled."""
         s, tiles = self.server, meta["tiles"]
-        t0, sending, load, fill, boxes = time.time(), 0.0, 0, 0, 0
+        t0, sending, load, fill, boxes, ways = time.time(), 0.0, 0, 0, 0, set()
         out = []                                        # parts sent and not yet placed: (index, job, log position, area)
 
         def send(i):
@@ -166,6 +166,7 @@ class BedrockEarth(earth.Earth):
             load += report.get("load") or 0
             fill += report.get("fill") or 0
             boxes += report.get("boxes") or 0
+            ways.add(str(report.get("how") or "?")[:120])
             return i
 
         try:
@@ -180,7 +181,8 @@ class BedrockEarth(earth.Earth):
         finally:
             for _, _, _, area in out:                   # after a failure: the parts still out lose their areas
                 s.run(f"tickingarea remove {area}", r"(?i)ticking|area|removed", 60)
-        self.status(f"placed {cid}: {len(tiles)} parts, {boxes} boxes in {time.time() - t0:.0f} s (sending the parts "
+        self.status(f"placed {cid}: {len(tiles)} parts, {boxes} boxes, by {' and '.join(sorted(ways))}, in "
+                    f"{time.time() - t0:.0f} s (sending the parts "
                     f"{sending:.0f} s; in the game, waiting for the ground to load {load / 20:.0f} s and filling "
                     f"{fill / 20:.0f} s, game time)")
 

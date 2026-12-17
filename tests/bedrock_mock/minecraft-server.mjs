@@ -3,7 +3,7 @@
 // runs, intervals and jobs run when tick() is called, and the hooks a test needs (startup, scriptevent, summon).
 export const blocks = new Map();
 export const log = [];
-export const calls = { fills: 0 };
+export const calls = { fills: 0, structures: 0 };
 const key = (x, y, z) => `${x},${y},${z}`;
 export class BlockPermutation {
   constructor(name, states) { this.type = { id: name }; this.states = states || {}; }
@@ -51,9 +51,48 @@ export function summon(x, y, z, tags) {
   return e;
 }
 const handlers = { script: [], startup: [] };
+// structures in memory, as the game has them: at most 64 x 384 x 64, empty (structure void) where nothing is set
+export const structures = new Map();
+class Structure {
+  constructor(id, size) { this.id = id; this.size = size; this.blocks = new Map(); this.isValid = true; }
+  setBlockPermutation(at, perm, waterlogged) {
+    if (!this.isValid) throw new Error("the structure was deleted");
+    if (at.x < 0 || at.y < 0 || at.z < 0 || at.x >= this.size.x || at.y >= this.size.y || at.z >= this.size.z)
+      throw new Error(`${at.x} ${at.y} ${at.z} is outside the structure`);
+    if (waterlogged && (!perm || perm.type.id === "minecraft:air")) throw new Error("air cannot be waterlogged");
+    this.blocks.set(key(at.x, at.y, at.z), { name: perm.type.id, states: perm.states, wet: !!waterlogged });
+  }
+}
+const structureManager = {
+  createEmpty(id, size) {
+    if (!/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) throw new Error(`bad structure name ${id}`);
+    if (structures.has(id)) throw new Error(`a structure ${id} is already there`);
+    if (size.x > 64 || size.z > 64 || size.y > 384) throw new Error("the structure bounds exceed the maximum size");
+    const st = new Structure(id, size);
+    structures.set(id, st);
+    calls.structures++;
+    return st;
+  },
+  place(st, dim, at, options) {
+    if (!st.isValid) throw new Error("the structure was deleted");
+    for (const [k, b] of st.blocks) {
+      const [x, y, z] = k.split(",").map(Number);
+      blocks.set(key(at.x + x, at.y + y, at.z + z), { ...b });
+    }
+  },
+  delete(st) {
+    const id = typeof st === "string" ? st : st.id;
+    const found = structures.get(id);
+    if (!found) return false;
+    found.isValid = false;
+    structures.delete(id);
+    return true;
+  },
+};
 export const world = {
   getDimension: () => dimension, getPlayers: () => [], getEntity: (id) => entities.get(id),
   afterEvents: { playerSpawn: { subscribe() {} } },
+  structureManager,
 };
 let runs = [], jobs = [], nextId = 1, ticks = 0;
 const intervals = new Map();
