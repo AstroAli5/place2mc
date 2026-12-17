@@ -12,7 +12,7 @@ live map (with --live) is built too.
 
     python tests/bedrock_game.py FOLDER OSM_FILE [--live "Tahrir Square, Cairo"]
     FOLDER: made by `earth.py setup FOLDER --edition bedrock --accept-eula --offline` (players without Xbox sign-in)
-    the player needs `npm ci --ignore-scripts --prefix tests/bedrock_player` first
+    the player needs `npm ci --prefix tests/bedrock_player` first (it builds RakNet: CMake and a C++ compiler)
     PLACE2MC_SERVER_CMD: a stand-in server, for trying this without the game"""
 import json
 import os

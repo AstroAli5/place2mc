@@ -127,10 +127,11 @@ jobs:
         with:
           node-version: "22"
 
-      - name: What place2mc and the checks need, and the test player (bedrock-protocol, RakNet in JavaScript)
+      - name: What place2mc and the checks need, and the test player (bedrock-protocol, with RakNet built here)
         run: |
           python -m pip install --quiet numpy pillow nbtlib
-          npm ci --ignore-scripts --no-audit --no-fund --prefix tests/bedrock_player
+          npm ci --no-audit --no-fund --prefix tests/bedrock_player
+          node -e "require('./tests/bedrock_player/node_modules/raknet-native'); console.log('RakNet (raknet-native) is built')"
 
       - name: The parts for Bedrock and the pack's script, without the game
         run: |
@@ -141,6 +142,13 @@ jobs:
         run: |
           python earth.py setup bdssrv --edition bedrock --accept-eula --offline
           python -c "print(*[l for l in open('bdssrv/server.properties') if l.split('=')[0] in ('allow-list', 'online-mode', 'server-port')], sep='', end='')"
+
+      - name: (Windows, for now) one place built straight with place2mc.py, saying where it is every 2 minutes
+        if: runner.os == 'Windows'
+        run: |
+          start=$(date +%s)
+          timeout 1200 python -c "import faulthandler, runpy, sys; faulthandler.dump_traceback_later(120, repeat=True); sys.argv = ['place2mc.py', '--center=43.7384000,7.4246000', '--radius', '400', '--spawn=43.7384000,7.4246000', '--structures', 'cellcheck', '--new-world', 'Monaco', '--osm-file', 'monaco.osm', '--flat', '--no-overture', '--grid-origin=1372800,-4844800', '--bedrock-jobs']; runpy.run_path('place2mc.py', run_name='__main__')" < /dev/null || echo "place2mc.py ended with $?"
+          echo "took $(( $(date +%s) - start )) s"
 
       - name: Into the game, and a player joining it over the network
         run: python tests/bedrock_game.py bdssrv monaco.osm --live "Tahrir Square, Cairo"
