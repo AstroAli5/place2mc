@@ -95,8 +95,9 @@ def read_structures(folder, meta):
     out, signs, sizes = {}, {}, {}
     for t, file in [(t, f) for t in meta["tiles"] for f in (t["name"], t.get("signs")) if f]:
         nbt = nbtlib.load(Path(folder) / "structure" / f"{file}.nbt")
-        pal = [(str(p["Name"]), tuple(sorted((str(k), str(v)) for k, v in p.get("Properties", {}).items()
-                                             if str(k) in load_world.KEEP_PROPS)))      # what the world reader keeps
+        pal = [(str(p.get("Name", p.get("id"))),                                # "id", "properties" in 26.x
+                tuple(sorted((str(k), str(v)) for k, v in p.get("Properties", p.get("properties", {})).items()
+                             if str(k) in load_world.KEEP_PROPS)))                  # what the world reader keeps
                for p in nbt["palette"]]
         sx, sy, sz = (int(v) for v in nbt["size"])
         assert (sx, sz, sy) == (t["w"], t["d"], t["h"]), (t, sx, sy, sz)
@@ -163,16 +164,19 @@ with tempfile.TemporaryDirectory(prefix="place2mc-earth-") as tmp:
         for k, v in props:
             known.setdefault(name, {}).setdefault(k, []).append(v)
         known.setdefault(name, {})
-    (tmp / "target.json").write_text(json.dumps({"version": "test", "data_version": 4189, "blocks": known}))
+    (tmp / "target.json").write_text(json.dumps({"version": "test", "data_version": 5136, "blocks": known,
+                                                 "palette_keys": ["id", "properties"]}))       # as 26.x writes them
     t_run = subprocess.run([sys.executable, str(HERE / "place2mc.py"), *common, "--structures", str(tmp / "t"),
                             "--structures-target", str(tmp / "target.json"), "--new-world", "Monaco"],
                            text=True, capture_output=True)
     tmeta = json.loads((tmp / "t" / "place.json").read_text(encoding="utf-8")) if t_run.returncode == 0 else {"tiles": []}
     versions = {int(nbtlib.load(tmp / "t" / "structure" / f"{t['name']}.nbt")["DataVersion"]) for t in tmeta["tiles"]}
-    names = {str(p["Name"]) for t in tmeta["tiles"] for p in nbtlib.load(tmp / "t" / "structure" / f"{t['name']}.nbt")["palette"]}
-    check(t_run.returncode == 0 and versions == {4189} and "minecraft:grass" not in names
+    entries = [p for t in tmeta["tiles"] for p in nbtlib.load(tmp / "t" / "structure" / f"{t['name']}.nbt")["palette"]]
+    names = {str(p.get("id")) for p in entries}
+    check(t_run.returncode == 0 and versions == {5136} and "minecraft:grass" not in names
+          and all(set(p) <= {"id", "properties"} for p in entries) and any("properties" in p for p in entries)
           and ("minecraft:short_grass" in names) == any(n == "minecraft:grass" for n, _ in used),
-          f"for a newer version: every file in its DataVersion ({sorted(versions)}), its block names"
+          f"for a newer version: every file in its DataVersion ({sorted(versions)}), its block names and palette keys"
           + ("" if t_run.returncode == 0 else ": " + t_run.stderr[-400:]))
     sign_files = [t["signs"] for t in tmeta["tiles"] if t.get("signs")]
     sign_versions = {int(nbtlib.load(tmp / "t" / "structure" / f"{f}.nbt")["DataVersion"]) for f in sign_files}

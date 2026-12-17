@@ -4280,8 +4280,9 @@ RENAMED = {"minecraft:grass": "minecraft:short_grass"}     # blocks renamed sinc
 
 
 def target_entry(block_id, target):
-    """The palette entry of a block as the target version names it (target: earth.py's target.json, made from the
-    server's own data report), or None if that version has no such block or state."""
+    """The palette entry of a block as the target version writes it (target: earth.py's target.json, made from the
+    server's own data report and jar): its name for the block, and the keys of the entry. None if that version has
+    no such block or state."""
     name, props = BLOCKS[block_id]
     known = target["blocks"]
     if name not in known:
@@ -4291,9 +4292,10 @@ def target_entry(block_id, target):
     allowed = known[name]
     if any(k not in allowed or str(v) not in allowed[k] for k, v in (props or {}).items()):
         return None
-    payload = nbt_string("Name", name)
+    name_key, props_key = target.get("palette_keys", ("Name", "Properties"))    # "id", "properties" in 26.x
+    payload = nbt_string(name_key, name)
     if props:
-        payload += nbt_compound("Properties", b"".join(nbt_string(k, str(v)) for k, v in sorted(props.items())))
+        payload += nbt_compound(props_key, b"".join(nbt_string(k, str(v)) for k, v in sorted(props.items())))
     return payload + b"\x00"
 
 

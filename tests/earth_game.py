@@ -191,7 +191,8 @@ try:
             pal = nbt["palette"]
             for b in random.sample(list(nbt["blocks"]), min(6, len(nbt["blocks"]))):
                 px, py, pz = (int(v) for v in b["pos"])
-                name = str(pal[int(b["state"])]["Name"])
+                entry = pal[int(b["state"])]
+                name = str(entry.get("Name", entry.get("id")))                 # "id" in 26.x
                 samples.append((ox + tl["x"] + px, meta["y_min"] + py, oz + tl["z"] + pz, name))
         for bx, by, bz, name in samples:
             ask(f"forceload add {bx} {bz}", r"(?i)marked|force ?load")

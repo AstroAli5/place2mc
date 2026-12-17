@@ -78,18 +78,75 @@ def datapack(world):
         'where it really is on Earth and you go there. !where says where you are."\n', encoding="utf-8")
 
 
-def data_version(jar):
-    """The DataVersion a server jar saves worlds with (world_version in its version.json)."""
+def read_nbt(raw):
+    """An uncompressed NBT file as Python values: compounds as dicts, lists as lists."""
+    import struct
+    at = 0
+
+    def take(fmt):
+        nonlocal at
+        v = struct.unpack_from(">" + fmt, raw, at)[0]
+        at += struct.calcsize(">" + fmt)
+        return v
+
+    def string():
+        nonlocal at
+        n = take("H")
+        at += n
+        return raw[at - n:at].decode("utf-8", "replace")
+
+    def payload(t):
+        nonlocal at
+        if 1 <= t <= 6:
+            return take("bhiqfd"[t - 1])
+        if t == 8:
+            return string()
+        if t == 9:
+            sub, n = take("b"), take("i")
+            return [payload(sub) for _ in range(n)]
+        if t == 10:
+            out = {}
+            while True:
+                sub = take("b")
+                if sub == 0:
+                    return out
+                key = string()
+                out[key] = payload(sub)
+        if t in (7, 11, 12):
+            n, size = take("i"), {7: 1, 11: 4, 12: 8}[t]
+            at += n * size
+            return raw[at - n * size:at]
+        raise ValueError(f"NBT tag type {t}")
+
+    kind = take("b")
+    string()
+    return payload(kind)
+
+
+def jar_facts(jar):
+    """(DataVersion, palette keys) of a server jar: the world_version in its version.json, and the names its own
+    structure files give a palette entry's block and properties ("Name", "Properties" up to 1.21; "id",
+    "properties" in 26.x), read from the smallest of the structure files it ships."""
+    import gzip
     import io
     import zipfile
-    with zipfile.ZipFile(jar) as z:
-        if "version.json" in z.namelist():
-            return int(json.loads(z.read("version.json"))["world_version"])
-        for name in z.namelist():                      # the bundler's own jar inside
-            if name.startswith("META-INF/versions/") and name.endswith(".jar"):
-                with zipfile.ZipFile(io.BytesIO(z.read(name))) as inner:
-                    return int(json.loads(inner.read("version.json"))["world_version"])
-    raise ValueError("no version.json in the server jar")
+    outer = zipfile.ZipFile(jar)
+    inner = outer
+    for name in outer.namelist():                      # the bundler's own jar inside
+        if name.startswith("META-INF/versions/") and name.endswith(".jar"):
+            inner = zipfile.ZipFile(io.BytesIO(outer.read(name)))
+    where = outer if "version.json" in outer.namelist() else inner
+    version = int(json.loads(where.read("version.json"))["world_version"])
+    files = sorted((i for i in inner.infolist() if i.filename.startswith("data/minecraft/structure")
+                    and i.filename.endswith(".nbt")), key=lambda i: i.file_size)
+    for info in files[:20]:
+        root = read_nbt(gzip.decompress(inner.read(info)))
+        for entry in root.get("palette") or []:
+            if "id" in entry:
+                return version, ["id", "properties"]
+            if "Name" in entry:
+                return version, ["Name", "Properties"]
+    raise ValueError("no structure file in the server jar to read the palette's format from")
 
 
 def make_target(folder):
@@ -108,10 +165,12 @@ def make_target(folder):
         if not found:
             raise RuntimeError((run.stdout + run.stderr).strip()[-300:] or f"exit code {run.returncode}")
         blocks = json.loads(found[0].read_text(encoding="utf-8"))
-        target = {"version": (folder / "version.txt").read_text().strip(), "data_version": data_version(folder / "server.jar"),
-                  "blocks": {name: b.get("properties", {}) for name, b in blocks.items()}}
+        data_version, keys = jar_facts(folder / "server.jar")
+        target = {"version": (folder / "version.txt").read_text().strip(), "data_version": data_version,
+                  "palette_keys": keys, "blocks": {name: b.get("properties", {}) for name, b in blocks.items()}}
         (folder / "target.json").write_text(json.dumps(target), encoding="utf-8")
-        print(f"{len(blocks)} blocks, DataVersion {target['data_version']}: places are written as this version saves them")
+        print(f"{len(blocks)} blocks, DataVersion {data_version}, palette entries as {keys[0]} and {keys[1]}: "
+              "places are written as this version saves them")
     except Exception as exc:
         (folder / "target.json").unlink(missing_ok=True)
         print(f"Note: could not read the server's list of blocks ({type(exc).__name__}: {exc}); places will be slower "
