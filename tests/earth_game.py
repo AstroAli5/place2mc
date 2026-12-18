@@ -4,14 +4,19 @@ they ended up and what is there.
 Checks: the server starts with the Earth world and its go pack; /function go:to {q:"43.7384,7.4246"} (Monaco, from
 a saved map) builds that cell while the server runs and the asker lands at the spot; the game reports them there,
 on solid ground; blocks sampled from the cell's structure files are in the world, in their places; a second spot
-in the same cell is instant (nothing built again); a place by name from the live map (with --live) is built too.
+in the same cell is instant (nothing built again); near the east edge the place east of it is built by itself;
+a player joins over Java's own protocol (tests/java_player, with mineflayer), types !help, !go and !where in chat
+and gets their answers, and near the north edge gets the place north built for them; a place by name from the live
+map (with --live) is built too.
 
     python tests/earth_game.py FOLDER OSM_FILE [--live "Tahrir Square"]
-    FOLDER: made by `earth.py setup FOLDER --accept-eula --offline` (the server already downloaded)"""
+    FOLDER: made by `earth.py setup FOLDER --accept-eula --offline` (the server already downloaded)
+    the player needs `npm ci --prefix tests/java_player` first"""
 import json
 import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -139,6 +144,69 @@ def go(query, timeout):
     send(f'execute as {STAND} run function go:to {{q:"{query}"}}')
     return wait(r"place2mc: (?:@e\S+ went to (.+) \(([-\d.]+), ([-\d.]+)\): (\S+) (\S+) (\S+) in (\S+)|(.+(?:could not|\w+Error: ).+))",
                 timeout, at), at
+
+
+class Player:
+    """A player joined over Java's own protocol (tests/java_player, with mineflayer), as the game joins: what it
+    types in chat, and what the server sends it."""
+
+    def __init__(self, name, port):
+        self.name, self.events, self.cond = name, [], threading.Condition()
+        node = shutil.which("node")
+        self.proc = subprocess.Popen([node, str(HERE / "tests" / "java_player" / "player.mjs"), "127.0.0.1",
+                                      str(port), name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, bufsize=1, encoding="utf-8", errors="replace")
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            event = json.loads(line[7:]) if line.startswith("player {") else {"e": "said", "line": line.rstrip()}
+            with self.cond:
+                self.events.append(event)
+                self.cond.notify_all()
+        with self.cond:
+            self.events.append({"e": "gone", "reason": "the player program stopped"})
+            self.cond.notify_all()
+
+    def wait(self, test, timeout, start=0):
+        """The first event from events[start] on that test(event) is true for, or None after timeout seconds."""
+        end, i = time.time() + timeout, start
+        with self.cond:
+            while True:
+                while i < len(self.events):
+                    event = self.events[i]
+                    i += 1
+                    if test(event):
+                        return event
+                    if event["e"] == "gone":
+                        return None
+                if time.time() >= end:
+                    return None
+                self.cond.wait(max(0.1, end - time.time()))
+
+    def type(self, text):
+        at = len(self.events)
+        self.proc.stdin.write(f"command {text}\n")
+        self.proc.stdin.flush()
+        return at
+
+    def heard(self, start=0):
+        return " | ".join(e["message"] for e in self.events[start:] if e["e"] == "text")
+
+    def quit(self):
+        try:
+            self.proc.stdin.write("quit\n")
+            self.proc.stdin.flush()
+            self.proc.wait(timeout=10)
+        except Exception:
+            self.proc.kill()
+
+
+def server_port():
+    for line in (folder / "server.properties").read_text(encoding="utf-8").splitlines():
+        if line.startswith("server-port="):
+            return int(line.split("=", 1)[1])
+    return 25565
 
 
 def stand_at():
@@ -271,6 +339,53 @@ try:
               f"near the east edge of Monaco's place the map grows by itself: {east} built ({took:.0f} s), joined to "
               f"it" + (f": {joined.group(1)} blocks of wall in the sea between them now water, of {walls} in their files"
                        if joined else "") + (f"; {missed.string}" if missed else ""))
+
+        # a player, joined over Java's own protocol as the game joins: !help, !go, !where in chat, and the map growing
+        if os.environ.get("PLACE2MC_SERVER_CMD") is None and (HERE / "tests" / "java_player" / "node_modules").exists():
+            name = "Explorer" + str(random.randrange(100, 999))
+            player = Player(name, server_port())
+            try:
+                came = player.wait(lambda e: e["e"] == "spawn", 120)
+                gone = player.wait(lambda e: e["e"] == "gone", 0.1)
+                if gone and gone.get("unsupported"):
+                    print(f"  --    a player joining over Java's protocol: not tried, {gone['reason']}", flush=True)
+                else:
+                    check(came is not None, f"a player joins over Java's own protocol, as the game does ({name}, "
+                          f"Minecraft {came['version'] if came else '?'}, no account on this test server)"
+                          + ("" if came else f": {gone['reason'] if gone else 'no answer'}; it said: "
+                             + " ".join(e.get("line", "") for e in player.events if e["e"] == "said")[-300:]))
+                if came:
+                    at = player.type("!help")
+                    helped = player.wait(lambda e: "!go" in player.heard(at), 30, at)
+                    check(helped is not None, f"!help in chat answers the player: {player.heard(at)[:140]!r}")
+
+                    at, lat = player.type("!go 43.7384, 7.4246"), len(log)
+                    went = wait(rf"place2mc: {name} went to .*: (-?\d+) (-?\d+) (-?\d+) in (\S+)", 120, lat)
+                    moved = player.wait(lambda e: e["e"] == "moved" and went is not None
+                                        and abs(e["x"] - int(went.group(1)) - 0.5) < 2
+                                        and abs(e["z"] - int(went.group(3)) - 0.5) < 2, 30, at)
+                    check(went is not None and moved is not None,
+                          f"!go 43.7384, 7.4246 in chat: Monaco is already built, so the player is moved there at once"
+                          + (f" ({moved['x']:.1f} {moved['y']:.1f} {moved['z']:.1f})" if moved else "")
+                          + f", and told: {player.heard(at)[-140:]!r}")
+
+                    at = player.type("!where")
+                    where = player.wait(lambda e: re.search(r"You are at 43\.7\d+, 7\.4\d+", player.heard(at)), 30, at)
+                    check(where is not None, f"!where tells them where they are on Earth: {player.heard(at)[-120:]!r}")
+
+                    # walking north to the edge of Monaco's place: the place north of it is built for them
+                    north = earthgrid.cell_id((ox // earthgrid.CELL, oz // earthgrid.CELL - 1))
+                    at, lat = len(player.events), len(log)
+                    ask(f"tp {name} {ox + 400} 100 {oz + 30}", r"(?i)teleported|no entity|no player")
+                    t = time.time()
+                    built = wait(rf"place2mc: built {north} ", 1200, lat)
+                    took = time.time() - t
+                    told = player.wait(lambda e: "The map north of you is ready" in player.heard(at), 30, at)
+                    check(built is not None and told is not None,
+                          f"near the north edge of Monaco's place the map grows for the player: {north} built "
+                          f"({took:.0f} s), and they were told: {player.heard(at)[-140:]!r}")
+            finally:
+                player.quit()
 
     stop()
     ready = start("")

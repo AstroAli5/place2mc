@@ -1,0 +1,9 @@
+{
+  "name": "place2mc-java-player",
+  "private": true,
+  "description": "A test player for place2mc Earth on Java: joins over the game's own protocol, with mineflayer",
+  "type": "module",
+  "dependencies": {
+    "mineflayer": "4.39.1"
+  }
+}
