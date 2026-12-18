@@ -111,18 +111,24 @@ def go(query, timeout):
                 timeout, at), at
 
 
+probe_said = ""                               # what the server said to the last probe that got no block
+
+
 def block_at(x, y, z):
     """What the game has at x y z: ticking area round it, then the script's answer (Block.typeId)."""
-    ask(f"tickingarea add {x} {y} {z} {x} {y} {z} place2mc_probe", r"(?i)ticking|area")
-    time.sleep(0.5)
-    m = None
-    for _ in range(20):
+    global probe_said
+    said = ask(f"tickingarea add {x} {y} {z} {x} {y} {z} place2mc_probe", r"(?i)ticking|area")
+    m, t = None, time.time()
+    while time.time() - t < 60:                 # a busy server (Windows, after a place went in) can take a while
         m = ask(f"scriptevent place2mc:probe {x} {y} {z}", r'place2mc block (\{.*\})', 15)
         if m and json.loads(m.group(1)).get("type") is not None:
             break
-        time.sleep(0.5)
+        time.sleep(1)
     ask("tickingarea remove place2mc_probe", r"(?i)ticking|area|removed")
-    return json.loads(m.group(1)).get("type") if m else None
+    found = json.loads(m.group(1)).get("type") if m else None
+    if found is None:
+        probe_said = (said.string[-160:] if said else "no answer to tickingarea add") + f", {time.time() - t:.0f} s"
+    return found
 
 
 def samples(cid, k=24):
@@ -288,7 +294,8 @@ try:
         found = [(x, y, z, want, block_at(x, y, z)) for x, y, z, want in samples(cid)]
         wrong = [f for f in found if f[3] != f[4]]
         check(len(found) >= 10 and not wrong, f"{len(found)} blocks from the parts' files are in the world, as the game "
-              f"says" + (f"; not: {wrong[:3]}" if wrong else ""))
+              f"says" + (f"; not: {wrong[:3]}" if wrong else "")
+              + (f" (the last block not read: {probe_said})" if any(f[4] is None for f in found) else ""))
 
         # someone exploring near the east edge, where the sea meets it: the place east is built by itself
         east = earthgrid.cell_id((ox // earthgrid.CELL + 1, oz // earthgrid.CELL))
