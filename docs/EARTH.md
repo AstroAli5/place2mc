@@ -111,6 +111,9 @@ Bedrock Dedicated Server.
     barrier between the two in the sea turns to water (the count must match the files);
   - Monaco is still there after a restart;
   - a place asked for by name from the live map (Tahrir Square in Cairo) is built;
+  - on Java 1.21.4, a player joins over Java's own protocol ([tests/java_player](../tests/java_player/player.mjs),
+    with mineflayer, which cannot speak the newest release yet), types `!help`, `!go` and `!where` in chat, is moved
+    and told what the game says, and near the north edge of Monaco gets the place north of it built;
   - on Bedrock, a player joins over NetherNet, Bedrock's network protocol since 1.26, as the game does when given the
     server's address ([tests/bedrock_player](../tests/bedrock_player/main.go), with gophertunnel, no Xbox sign-in on
     the test server). They type `/place2mc:help`, `/place2mc:goto` with a latitude and longitude, `/place2mc:go` with one

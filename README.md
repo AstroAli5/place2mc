@@ -508,7 +508,7 @@ places in Java and Bedrock servers while they run. The site is rebuilt and check
 |---|---|---|
 | The worlds | Mojang's Java server; independent readers | the server opens them with no errors; every block and sign read back in both editions |
 | `/go` in the worlds | Mojang's Java server; the game's command trees | a test armour stand runs every `/function go` and the game reports where it stands |
-| place2mc Earth, Java | Mojang's Java server, 1.21.4 and newest | places built while it runs, blocks sampled, the map growing, a restart, the live map |
+| place2mc Earth, Java | Mojang's Java server, 1.21.4 and newest | places built while it runs, blocks sampled, the map growing, a restart, the live map; on 1.21.4 a player joining over the network who types in chat |
 | place2mc Earth, Bedrock | Bedrock Dedicated Server, newest, on Linux and Windows | the same, through the pack's script, and a player joining over the network who types the commands; the script itself also in Node |
 | The walk-through | a browser | movement against the game's numbers, building, doors, sound, `/go`, playing together |
 | The online site | Cloudflare's own runtime; a browser | every room message and limit; the globe, notes, `/go`, new places |
@@ -546,7 +546,9 @@ cell is built and placed while the server runs, and the game reports where it la
 solid, that blocks sampled from the structure files are there, that the game has let go of them, that a second spot
 is instant, that the place east of Monaco is built by itself once a stand goes near that edge and that every block
 of wall in the sea between the two turns to water, and that Monaco is still there after a restart; then a place by
-name from the live map. On Bedrock, `tests/bedrock_game.py` does the same with Bedrock Dedicated Server and the
+name from the live map. A test player ([tests/java_player](tests/java_player/player.mjs), with mineflayer) joins over
+Java's own protocol and types `!help`, `!go` and `!where` in chat, and near the edge of a place gets the next one
+built (on 1.21.4; mineflayer cannot speak the newest release yet, and the test says so). On Bedrock, `tests/bedrock_game.py` does the same with Bedrock Dedicated Server and the
 place2mc Earth pack (`/place2mc:go` and the parts' own checks, read back in the game), on Linux and on Windows. A test
 player ([tests/bedrock_player](tests/bedrock_player/main.go), with gophertunnel) joins it over NetherNet, the network
 protocol Bedrock uses since 1.26, as the game on a phone or console does when given the address: it types
@@ -562,8 +564,8 @@ seabed (along Monaco's east edge every sea row steps at most one block); and a p
 Minecraft's EULA accepted by the owner of this repository, for testing only.
 
 Not checked yet: the Bedrock worlds (as files) in the real game; the official Minecraft app on a phone, console or
-PC joining a place2mc Earth server (on Bedrock a test player joins over the same network protocol and types the
-commands; on Java the tests ask from the console and with stand-ins); walking the Java worlds in the game's own client
+PC joining a place2mc Earth server (test players join over the same network protocols, Java's and Bedrock's, and
+type the commands); walking the Java worlds in the game's own client
 (the server opened them, but nobody has played them); two real computers or phones playing together (the tests ran
 every player on one computer); the online rooms on Cloudflare itself (they were run in Cloudflare's own runtime,
 locally); place-name search against the live Nominatim; the game's own textures for the pictures; Spotify actually
