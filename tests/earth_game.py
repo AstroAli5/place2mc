@@ -360,13 +360,15 @@ try:
                     check(helped is not None, f"!help in chat answers the player: {player.heard(at)[:140]!r}")
 
                     at, lat = player.type("!go 43.7384, 7.4246"), len(log)
-                    went = wait(rf"place2mc: {name} went to .*: (-?\d+) (-?\d+) (-?\d+) in (\S+)", 120, lat)
+                    went = wait(rf"place2mc: {name} went to .*: (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) in (\S+)", 120, lat)
                     moved = player.wait(lambda e: e["e"] == "moved" and went is not None
-                                        and abs(e["x"] - int(went.group(1)) - 0.5) < 2
-                                        and abs(e["z"] - int(went.group(3)) - 0.5) < 2, 30, at)
+                                        and abs(e["x"] - float(went.group(1))) < 2
+                                        and abs(e["z"] - float(went.group(3))) < 2, 30, at)
                     check(went is not None and moved is not None,
                           f"!go 43.7384, 7.4246 in chat: Monaco is already built, so the player is moved there at once"
-                          + (f" ({moved['x']:.1f} {moved['y']:.1f} {moved['z']:.1f})" if moved else "")
+                          + (f" ({moved['x']:.1f} {moved['y']:.1f} {moved['z']:.1f})" if moved else
+                             f" (earth.py: {went.group(0)[-80:] if went else 'no answer'}; the player: "
+                             f"{[e for e in player.events[at:] if e['e'] == 'moved'][-3:]})")
                           + f", and told: {player.heard(at)[-140:]!r}")
 
                     at = player.type("!where")
